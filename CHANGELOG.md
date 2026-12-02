@@ -1,5 +1,9 @@
 # Changelog
 
+## android-v0.8.7
+
+- Android: the message box stays open while a text is still sending, so the next one can be typed and sent right away. The keyboard stays up. Each text keeps its own Sending or Not sent state, in the order they were sent. Text typed during a send stays in the box. versionCode 49.
+
 ## android-v0.8.6
 
 - Android: a message you sent that failed, or a send stuck on "Sending" for a few minutes, can be deleted from the chat after a confirmation. The copy is removed from this server even when Google never received it. versionCode 48.

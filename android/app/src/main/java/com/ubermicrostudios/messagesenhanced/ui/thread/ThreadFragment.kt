@@ -401,20 +401,25 @@ class ThreadFragment : Fragment() {
         binding.error.isVisible = serverError
         binding.error.text = state.error.orEmpty()
         publishServerError(serverError)
-        if (binding.composer.text?.toString() != state.draft) {
-            binding.composer.setText(state.draft)
+        val composer = binding.composer
+        val focused = composer.isFocused
+        if (composer.text?.toString() != state.draft) {
+            composer.setText(state.draft)
             val cursor = (pendingCursor ?: state.draft.length).coerceIn(0, state.draft.length)
             pendingCursor = null
-            binding.composer.setSelection(cursor)
+            composer.setSelection(cursor)
+            // Replacing the sent text keeps the field focused and the keyboard up.
+            if (focused) {
+                if (!composer.isFocused) composer.requestFocus()
+                val input = context?.getSystemService(InputMethodManager::class.java)
+                @Suppress("DEPRECATION")
+                input?.showSoftInput(composer, InputMethodManager.SHOW_IMPLICIT)
+            }
         }
-        val canSend = !state.sending && (state.draft.isNotBlank() || state.pending.isNotEmpty())
+        val canSend = state.draft.isNotBlank() || state.pending.isNotEmpty()
         binding.send.isEnabled = canSend
-        binding.attach.isEnabled = !state.sending
-        binding.gallery.isEnabled = !state.sending
-        binding.emoji.isEnabled = !state.sending
         renderPending(state.pending)
         paintSend(canSend)
-        binding.composer.isEnabled = !state.sending
         binding.typing.isVisible = state.typingLabel.isNotBlank()
         binding.typing.text = state.typingLabel
         val isMuted = state.notificationMode == "muted"

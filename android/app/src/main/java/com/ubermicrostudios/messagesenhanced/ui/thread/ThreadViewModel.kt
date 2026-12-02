@@ -28,11 +28,15 @@ import com.ubermicrostudios.messagesenhanced.util.ReplyTexts
 import com.ubermicrostudios.messagesenhanced.util.formatPhoneForDisplay
 import com.ubermicrostudios.messagesenhanced.util.SwipeMath
 import com.ubermicrostudios.messagesenhanced.util.ThemeColors
+import com.ubermicrostudios.messagesenhanced.util.Drafts
 import com.ubermicrostudios.messagesenhanced.util.IdempotencyKeys
+import com.ubermicrostudios.messagesenhanced.util.OutgoingSend
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -58,7 +62,6 @@ data class ThreadUiState(
     val isGroup: Boolean = false,
     val messages: List<MessageDto> = emptyList(),
     val draft: String = "",
-    val sending: Boolean = false,
     val loading: Boolean = false,
     val error: String? = null,
     val notificationMode: String = "all",
@@ -139,6 +142,10 @@ class ThreadViewModel @Inject constructor(
     val effects: SharedFlow<ThreadEffect> = _effects.asSharedFlow()
 
     private val failures = FailureWindow(gate = network)
+    private val outgoing = Mutex()
+    private val outgoingClock = OutgoingSend.Clock()
+    /** Conversation id to the composer text handed to a send that has not been cleared from the field yet. */
+    private var draftCut: Pair<String, String>? = null
     private var sseJob: Job? = null
     private var debounceJob: Job? = null
     private var pollJob: Job? = null
@@ -173,7 +180,10 @@ class ThreadViewModel @Inject constructor(
     ) {
         val changed = _state.value.conversationId != conversationId
         if (changed) _state.value.pending.forEach { File(it.path).delete() }
-        if (changed) serverMessagesFor = null
+        if (changed) {
+            serverMessagesFor = null
+            draftCut = null
+        }
         if (conversationId.isNotBlank()) {
             conversationNotifications.dismiss(conversationId)
             inboxCache.touch(conversationId)
@@ -247,8 +257,16 @@ class ThreadViewModel @Inject constructor(
     fun messageScroll(): Parcelable? = savedStateHandle[KEY_SCROLL]
 
     fun onDraft(value: String) {
-        _state.update { it.copy(draft = value) }
-        drafts.put(_state.value.conversationId, value)
+        val id = _state.value.conversationId
+        val cut = draftCut
+        val next = if (cut != null && cut.first == id) {
+            draftCut = null
+            Drafts.typedWhileSending(value, cut.second)
+        } else {
+            value
+        }
+        _state.update { it.copy(draft = next) }
+        drafts.put(id, next)
     }
 
     private var lastReadMarkedTs = 0L
@@ -305,19 +323,7 @@ class ThreadViewModel @Inject constructor(
                     if (!inboxCache.isCurrent(cacheGen)) return@onSuccess
                     serverMessagesFor = id
                     inboxCache.saveMessages(id, list, cacheGen)
-                    val pending = _state.value.messages.filter { local ->
-                        local.messageId.startsWith("local-") && local.status != "OUTGOING_FAILED" &&
-                            if (local.mediaId.isBlank()) {
-                                list.none { m -> m.isFromMe && m.body == local.body }
-                            } else {
-                                list.none { m ->
-                                    m.isFromMe && m.mediaId.isNotBlank() && m.body == local.body &&
-                                        m.mimeType.substringBefore(';').equals(local.mimeType.substringBefore(';'), true) &&
-                                        m.timestampMs >= local.timestampMs - 5_000
-                                }
-                            }
-                    }
-                    val next = list + pending
+                    val next = OutgoingSend.merge(list, _state.value.messages)
                     val kept = next.map { it.messageId }.toSet()
                     _state.value.messages.forEach { old ->
                         if (old.messageId.startsWith("local-") && old.messageId !in kept && old.localPreview.startsWith("/")) {
@@ -527,120 +533,88 @@ class ThreadViewModel @Inject constructor(
 
     fun send() {
         val current = _state.value
-        if (current.sending || current.conversationId.isBlank()) return
+        if (current.conversationId.isBlank()) return
         val replyId = current.reply?.messageId
-        val plan = ComposerPlan.sendPlan(current.sourcePlatform, current.draft, replyId, current.pending)
+        val captured = current.draft
+        val plan = ComposerPlan.sendPlan(current.sourcePlatform, captured, replyId, current.pending)
         if (plan.media.isEmpty() && plan.text == null) return
         val files = current.pending
         val conv = current.conversationId
-        if (plan.clearDraft) drafts.clear(conv)
-        val now = System.currentTimeMillis()
-        val optimistic = ArrayList<MessageDto>()
+        val sentFileIds = files.map { it.id }.toSet()
+        val textKey = if (plan.text != null) IdempotencyKeys.newKey() else ""
+        val localIds = ArrayList<String>(plan.media.size + if (plan.text != null) 1 else 0)
+        val optimistic = ArrayList<MessageDto>(localIds.size)
+        val stamps = outgoingClock.stamps(System.currentTimeMillis(), plan.media.size + if (plan.text != null) 1 else 0)
         plan.media.forEach { action ->
             val file = files[action.index]
+            val id = "local-${file.id}"
+            localIds.add(id)
             optimistic.add(
                 localOutgoing(
-                    id = "local-${file.id}",
+                    id = id,
                     conversationId = conv,
                     body = action.caption,
                     replyToId = action.replyToId,
                     mime = file.mime,
                     preview = file.path,
-                    at = now + optimistic.size,
+                    at = stamps[optimistic.size],
                 ),
             )
         }
-        val textKey = if (plan.text != null) IdempotencyKeys.newKey() else ""
         plan.text?.let { text ->
+            val id = "local-$textKey"
+            localIds.add(id)
             optimistic.add(
                 localOutgoing(
-                    id = "local-$textKey",
+                    id = id,
                     conversationId = conv,
                     body = text.text,
                     replyToId = text.replyToId,
-                    at = now + optimistic.size,
+                    at = stamps[optimistic.size],
                 ),
             )
         }
-        _state.update {
-            it.copy(
-                draft = if (plan.clearDraft) "" else it.draft,
-                reply = if (plan.clearReply) null else it.reply,
-                pending = emptyList(),
-                sending = true,
-                messages = it.messages + optimistic,
+        // Remember the snapshot before the state update. Rendering the cleared
+        // draft can report the field's text back, and that report still needs the cut.
+        if (plan.clearDraft && captured.isNotEmpty()) draftCut = conv to captured
+        _state.update { state ->
+            val nextDraft = if (plan.clearDraft) Drafts.afterSend(state.draft, captured) else state.draft
+            state.copy(
+                draft = nextDraft,
+                reply = if (plan.clearReply && state.reply?.messageId == replyId) null else state.reply,
+                pending = state.pending.filter { item -> item.id !in sentFileIds },
+                messages = state.messages + optimistic,
                 error = null,
             )
         }
+        drafts.put(conv, _state.value.draft)
         viewModelScope.launch {
-            var failed: Throwable? = null
-            for (action in plan.media) {
-                val file = files[action.index]
-                val bubble = "local-${file.id}"
-                val result = runCatchingCancellable {
-                    val bytes = withContext(Dispatchers.IO) { File(file.path).readBytes() }
-                    messagesRepo.sendMedia(
-                        conversationId = conv,
-                        bytes = bytes,
-                        filename = file.name.ifBlank { "attachment" },
-                        mime = file.mime.ifBlank { "application/octet-stream" },
-                        caption = action.caption,
-                        replyToId = action.replyToId,
-                    )
-                }
-                if (result.isFailure) {
-                    failed = result.exceptionOrNull()
-                    break
-                }
-                dropLocal(bubble)
-                File(file.path).delete()
-            }
-            if (failed == null && plan.text != null) {
-                val text = plan.text
-                val result = runCatchingCancellable {
-                    messagesRepo.send(conv, text.text, replyToId = text.replyToId.takeIf { it.isNotBlank() }, idempotencyKey = textKey)
-                }
-                if (result.isSuccess) dropLocal("local-$textKey") else failed = result.exceptionOrNull()
-            }
-            _state.update { it.copy(sending = false) }
-            if (failed == null) {
+            val failed = outgoing.withLock { deliverSend(conv, plan, files, textKey, localIds) }
+            if (failed == null && _state.value.conversationId == conv) {
                 refresh()
                 followUpSend()
-            } else {
-                val message = failed.message.orEmpty()
-                if (!message.contains("login required", ignoreCase = true)) {
-                    effect(ThreadEffect.Toast("Not sent: ${message.ifBlank { "request failed" }}"))
-                }
-                _state.update { state ->
-                    state.copy(
-                        messages = state.messages.map { messageRow ->
-                            if (messageRow.messageId.startsWith("local-") && messageRow.status == "OUTGOING_SENDING") {
-                                messageRow.copy(status = "OUTGOING_FAILED")
-                            } else {
-                                messageRow
-                            }
-                        },
-                    )
-                }
             }
         }
     }
 
     fun sendGif(gif: ComposerPlan.GifRef, previewAbsolute: String) {
         val current = _state.value
-        if (current.sending || current.conversationId.isBlank() || gif.url.isBlank()) return
+        if (current.conversationId.isBlank() || gif.url.isBlank()) return
         if (current.pending.isNotEmpty()) {
             effect(ThreadEffect.Toast(ComposerPlan.GIF_PENDING_BLOCK))
             return
         }
-        val plan = ComposerPlan.gifPlan(current.sourcePlatform, current.draft, current.reply?.messageId)
-        val savedDraft = current.draft
+        val captured = current.draft
+        val plan = ComposerPlan.gifPlan(current.sourcePlatform, captured, current.reply?.messageId)
+        val savedDraft = captured
         val savedReply = current.reply
+        val replyId = savedReply?.messageId
         val conv = current.conversationId
-        val now = System.currentTimeMillis()
-        val gifId = "local-gif-$now"
+        val gifId = "local-gif-${IdempotencyKeys.newKey()}"
         val textKey = if (plan.followUpText.isNotEmpty()) IdempotencyKeys.newKey() else ""
-        val bubbles = ArrayList<MessageDto>()
+        val count = 1 + if (plan.followUpText.isNotEmpty()) 1 else 0
+        val stamps = outgoingClock.stamps(System.currentTimeMillis(), count)
+        val bubbles = ArrayList<MessageDto>(count)
         bubbles.add(
             localOutgoing(
                 id = gifId,
@@ -649,7 +623,7 @@ class ThreadViewModel @Inject constructor(
                 replyToId = plan.gifReply,
                 mime = gif.mimeType.ifBlank { "image/gif" },
                 preview = previewAbsolute,
-                at = now,
+                at = stamps[0],
             ),
         )
         if (plan.followUpText.isNotEmpty()) {
@@ -659,63 +633,143 @@ class ThreadViewModel @Inject constructor(
                     conversationId = conv,
                     body = plan.followUpText,
                     replyToId = plan.followUpReply,
-                    at = now + 1,
+                    at = stamps[1],
                 ),
             )
         }
-        _state.update {
-            it.copy(
-                draft = "",
-                reply = null,
-                sending = true,
-                messages = it.messages + bubbles,
+        val localIds = bubbles.map { it.messageId }
+        if (captured.isNotEmpty()) draftCut = conv to captured
+        _state.update { state ->
+            state.copy(
+                draft = Drafts.afterSend(state.draft, captured),
+                reply = if (state.reply?.messageId == replyId) null else state.reply,
+                messages = state.messages + bubbles,
                 error = null,
             )
         }
+        drafts.put(conv, _state.value.draft)
         viewModelScope.launch {
-            val gifResult = runCatchingCancellable {
-                messagesRepo.sendGif(conv, gif.url, caption = plan.caption, replyToId = plan.gifReply)
+            val sent = outgoing.withLock {
+                deliverGif(conv, gif, plan, gifId, textKey, savedDraft, savedReply, localIds)
             }
-            if (gifResult.isFailure) {
-                val ids = bubbles.map { it.messageId }.toSet()
-                _state.update { state ->
-                    state.copy(
-                        sending = false,
-                        draft = state.draft.ifEmpty { savedDraft },
-                        reply = state.reply ?: savedReply,
-                        messages = state.messages.filter { it.messageId !in ids },
-                    )
-                }
-                val message = gifResult.exceptionOrNull()?.message.orEmpty()
-                if (!message.contains("login required", ignoreCase = true)) {
-                    effect(ThreadEffect.Toast(message.ifBlank { ComposerPlan.GIF_FAILED }))
-                }
-                return@launch
+            if (sent && _state.value.conversationId == conv) {
+                refresh()
+                followUpSend()
             }
-            dropLocal(gifId)
-            if (plan.followUpText.isNotEmpty()) {
-                val textResult = runCatchingCancellable {
-                    messagesRepo.send(
-                        conv,
-                        plan.followUpText,
-                        replyToId = plan.followUpReply.takeIf { it.isNotBlank() },
-                        idempotencyKey = textKey,
-                    )
-                }
-                if (textResult.isSuccess) {
-                    dropLocal("local-$textKey")
-                } else {
-                    markLocalFailed("local-$textKey")
-                    val message = textResult.exceptionOrNull()?.message.orEmpty()
-                    if (!message.contains("login required", ignoreCase = true)) {
-                        effect(ThreadEffect.Toast("Not sent: ${message.ifBlank { "request failed" }}"))
-                    }
-                }
-            }
-            _state.update { it.copy(sending = false) }
-            refresh()
-            followUpSend()
         }
+    }
+
+    /** Network half of [send]. Returns the failure, or null when every part was accepted. */
+    private suspend fun deliverSend(
+        conv: String,
+        plan: ComposerPlan.SendPlan,
+        files: List<ComposerPlan.PendingFile>,
+        textKey: String,
+        localIds: List<String>,
+    ): Throwable? {
+        var failedIndex = -1
+        var error: Throwable? = null
+        for ((index, action) in plan.media.withIndex()) {
+            val file = files[action.index]
+            val result = runCatchingCancellable {
+                val bytes = withContext(Dispatchers.IO) { File(file.path).readBytes() }
+                messagesRepo.sendMedia(
+                    conversationId = conv,
+                    bytes = bytes,
+                    filename = file.name.ifBlank { "attachment" },
+                    mime = file.mime.ifBlank { "application/octet-stream" },
+                    caption = action.caption,
+                    replyToId = action.replyToId,
+                )
+            }
+            if (result.isFailure) {
+                failedIndex = index
+                error = result.exceptionOrNull()
+                break
+            }
+            dropLocal(localIds[index])
+            File(file.path).delete()
+        }
+        if (failedIndex < 0 && plan.text != null) {
+            val text = plan.text
+            val result = runCatchingCancellable {
+                messagesRepo.send(
+                    conv,
+                    text.text,
+                    replyToId = text.replyToId.takeIf { it.isNotBlank() },
+                    idempotencyKey = textKey,
+                )
+            }
+            if (result.isSuccess) {
+                dropLocal(localIds.last())
+            } else {
+                failedIndex = plan.media.size
+                error = result.exceptionOrNull()
+            }
+        }
+        if (failedIndex >= 0) {
+            markLocalFailed(OutgoingSend.failedIds(localIds, failedIndex))
+            val message = error?.message.orEmpty()
+            if (!message.contains("login required", ignoreCase = true)) {
+                effect(ThreadEffect.Toast("Not sent: ${message.ifBlank { "request failed" }}"))
+            }
+        }
+        return error
+    }
+
+    /** Network half of [sendGif]. False when the GIF itself was rejected and its bubbles were removed. */
+    private suspend fun deliverGif(
+        conv: String,
+        gif: ComposerPlan.GifRef,
+        plan: ComposerPlan.GifPlan,
+        gifId: String,
+        textKey: String,
+        savedDraft: String,
+        savedReply: ReplyTarget?,
+        localIds: List<String>,
+    ): Boolean {
+        val gifResult = runCatchingCancellable {
+            messagesRepo.sendGif(conv, gif.url, caption = plan.caption, replyToId = plan.gifReply)
+        }
+        if (gifResult.isFailure) {
+            if (draftCut?.first == conv) draftCut = null
+            val ids = localIds.toSet()
+            _state.update { state ->
+                val same = state.conversationId == conv
+                state.copy(
+                    draft = if (same && state.draft.isEmpty()) savedDraft else state.draft,
+                    reply = if (same) state.reply ?: savedReply else state.reply,
+                    messages = state.messages.filter { it.messageId !in ids },
+                )
+            }
+            if (_state.value.conversationId == conv) drafts.put(conv, _state.value.draft)
+            val message = gifResult.exceptionOrNull()?.message.orEmpty()
+            if (!message.contains("login required", ignoreCase = true)) {
+                effect(ThreadEffect.Toast(message.ifBlank { ComposerPlan.GIF_FAILED }))
+            }
+            return false
+        }
+        dropLocal(gifId)
+        if (plan.followUpText.isNotEmpty()) {
+            val textResult = runCatchingCancellable {
+                messagesRepo.send(
+                    conv,
+                    plan.followUpText,
+                    replyToId = plan.followUpReply.takeIf { it.isNotBlank() },
+                    idempotencyKey = textKey,
+                )
+            }
+            if (textResult.isSuccess) {
+                dropLocal("local-$textKey")
+            } else {
+                markLocalFailed(setOf("local-$textKey"))
+                val message = textResult.exceptionOrNull()?.message.orEmpty()
+                if (!message.contains("login required", ignoreCase = true)) {
+                    effect(ThreadEffect.Toast("Not sent: ${message.ifBlank { "request failed" }}"))
+                }
+            }
+        }
+        return true
     }
 
     private fun localOutgoing(
@@ -746,11 +800,16 @@ class ThreadViewModel @Inject constructor(
         _state.update { it.copy(messages = it.messages.filter { message -> message.messageId != id }) }
     }
 
-    private fun markLocalFailed(id: String) {
+    private fun markLocalFailed(ids: Set<String>) {
+        if (ids.isEmpty()) return
         _state.update { state ->
             state.copy(
                 messages = state.messages.map { message ->
-                    if (message.messageId == id) message.copy(status = "OUTGOING_FAILED") else message
+                    if (message.messageId in ids && message.status == "OUTGOING_SENDING") {
+                        message.copy(status = "OUTGOING_FAILED")
+                    } else {
+                        message
+                    }
                 },
             )
         }
@@ -921,8 +980,7 @@ class ThreadViewModel @Inject constructor(
                     if (list.any { it.messageId == messageId }) {
                         messageLimit = limit
                         refreshGen++
-                        val locals = _state.value.messages.filter { it.messageId.startsWith("local-") }
-                        _state.update { it.copy(messages = list + locals, loadedOnce = true) }
+                        _state.update { it.copy(messages = OutgoingSend.merge(list, it.messages), loadedOnce = true) }
                         effect(ThreadEffect.ScrollToMessage(messageId))
                         return@launch
                     }
