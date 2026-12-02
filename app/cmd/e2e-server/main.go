@@ -28,6 +28,7 @@ import (
 	"github.com/maxghenis/openmessage/internal/v2read"
 	"github.com/maxghenis/openmessage/internal/v2wire"
 	"github.com/maxghenis/openmessage/internal/web"
+	"github.com/maxghenis/openmessage/internal/webapp"
 )
 
 const (
@@ -527,6 +528,11 @@ func newE2EServer(logger zerolog.Logger) (_ *e2eServer, cleanup func(), resultEr
 		writeJSON(w, map[string]any{"success": true})
 	})
 
+	appFiles, err := webapp.AppFiles()
+	if err != nil {
+		return nil, nil, err
+	}
+	mux.Handle("/app/", appFiles)
 	mux.Handle("/", withPrimaryFixtureProjection(
 		withConfirmedMediaProjection(
 			withSyntheticReadReceipts(base, &syntheticReadReceipts),
@@ -693,6 +699,7 @@ func withPrimaryFixtureProjection(next http.Handler, legacy *db.Store) http.Hand
 			}
 			row["ConversationID"] = v2ConversationIDForLegacy(legacy, legacyID)
 			row["Participants"] = conversation.Participants
+			row["IsGroup"] = conversation.IsGroup
 			row["DisplayProtocol"] = conversation.DisplayProtocol
 			row["source_platform"] = conversation.SourcePlatform
 		}
@@ -994,6 +1001,29 @@ func seedFixture(store *db.Store) error {
 			Status:         "received",
 			SourcePlatform: "signal",
 			SourceID:       "seed-group-1",
+		},
+	}); err != nil {
+		return err
+	}
+	if err := seedSyntheticConversation(store, &db.Conversation{
+		ConversationID: "sms-group:harbor-picnic",
+		Name:           "Harbor Picnic",
+		Participants:   `[{"name":"Alex Owner","first_name":"Alex","number":"+15550000001","is_me":true,"id":"me-1"},{"name":"Nick Giarman","first_name":"Nick","number":"+15550000002","id":"nick-1"},{"name":"Sam Taylor","first_name":"Sam","number":"+15550000003","id":"sam-1"}]`,
+		LastMessageTS:  1738970000000,
+		UnreadCount:    0,
+		SourcePlatform: "sms",
+		IsGroup:        true,
+	}, []*db.Message{
+		{
+			MessageID:      "sms:harbor-1",
+			ConversationID: "sms-group:harbor-picnic",
+			SenderName:     "Sam Taylor",
+			SenderNumber:   "+15550000003",
+			Body:           "Saturday still work?",
+			TimestampMS:    1738970000000,
+			Status:         "received",
+			SourcePlatform: "sms",
+			SourceID:       "harbor-1",
 		},
 	}); err != nil {
 		return err

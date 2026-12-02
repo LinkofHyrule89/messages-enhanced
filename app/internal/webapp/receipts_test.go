@@ -41,17 +41,33 @@ func TestReadByAllIsNotAnAvatar(t *testing.T) {
 	}
 }
 
-func TestDeskMentionLayerDoesNotEatClicks(t *testing.T) {
-	b, err := os.ReadFile("static/app.css")
+func TestComposerMentionChipHasNoClickOverlay(t *testing.T) {
+	css, err := os.ReadFile("static/app.css")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := string(b)
-	enable := "html.desk .thread-view > .compose > *, html.desk .thread-view > .quick-replies > * { pointer-events: auto; }"
-	block := "html.desk .thread-view > .compose > .compose-mention-layer { pointer-events: none; }"
-	i, j := strings.Index(s, enable), strings.Index(s, block)
-	if i < 0 || j < 0 || j < i {
-		t.Fatalf("mention layer must stay pointer-events:none after the desk compose rule (enable=%d block=%d)", i, j)
+	s := string(css)
+	if strings.Contains(s, "compose-mention-layer") || strings.Contains(s, "compose-mention-pill") {
+		t.Fatal("composer mention overlay would cover the box and eat clicks")
+	}
+	if !strings.Contains(s, ".compose-input .mention-chip") {
+		t.Fatal("composer mention chip style missing")
+	}
+	js, err := os.ReadFile("static/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(js), "renderComposerMentions") || strings.Contains(string(js), "compose-mention-layer") {
+		t.Fatal("composer still draws a mention overlay")
+	}
+	box, err := os.ReadFile("static/composer.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`contenteditable", "false"`, `mention-chip`, `"\u00A0"`} {
+		if !strings.Contains(string(box), want) {
+			t.Errorf("composer.js missing %q", want)
+		}
 	}
 }
 

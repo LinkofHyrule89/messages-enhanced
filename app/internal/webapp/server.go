@@ -20,6 +20,15 @@ import (
 //go:embed static
 var staticFS embed.FS
 
+// AppFiles serves the web client's static files with URLs rooted at /app/.
+func AppFiles() (http.Handler, error) {
+	sub, err := fs.Sub(staticFS, "static")
+	if err != nil {
+		return nil, err
+	}
+	return http.StripPrefix("/app/", http.FileServer(http.FS(sub))), nil
+}
+
 // Deps are the pieces of the running OpenMessage server the web app layer needs.
 type Deps struct {
 	DataDir     string
