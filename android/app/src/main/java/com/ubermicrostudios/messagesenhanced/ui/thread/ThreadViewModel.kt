@@ -421,10 +421,15 @@ class ThreadViewModel @Inject constructor(
             var scope: String? = null
             runCatchingCancellable {
                 for (message in list) {
-                    scope = messagesRepo.deleteMessage(message.messageId).scope
+                    scope = if (MessageActions.canDeleteFailed(message)) {
+                        messagesRepo.deleteFailedMessage(MessageActions.failedDeleteId(message)).scope
+                    } else {
+                        messagesRepo.deleteMessage(message.messageId).scope
+                    }
+                    val gone = setOf(message.messageId, MessageActions.failedDeleteId(message))
                     _state.update { state ->
                         state.copy(
-                            messages = state.messages.filter { it.messageId != message.messageId },
+                            messages = state.messages.filter { it.messageId !in gone },
                             selectedIds = state.selectedIds - message.messageId,
                         )
                     }

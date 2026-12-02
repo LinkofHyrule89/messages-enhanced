@@ -116,6 +116,7 @@
     <string name="forward">Forward</string>
     <string name="details">Details</string>
     <string name="delete_message">Delete</string>
+    <string name="delete_unsent">Delete unsent message</string>
     <string name="more_options">More</string>
     <string name="add_comment">Add comment</string>
     <string name="send_comment">Send comment</string>

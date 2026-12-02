@@ -39,8 +39,8 @@ android {
         applicationId = "com.ubermicrostudios.messagesenhanced"
         minSdk = 26
         targetSdk = 36
-        versionCode = 47
-        versionName = "0.8.5"
+        versionCode = 48
+        versionName = "0.8.6"
         buildConfigField("String", "GITHUB_OWNER", "\"LinkofHyrule89\"")
         buildConfigField("String", "GITHUB_REPO", "\"messages-enhanced\"")
     }

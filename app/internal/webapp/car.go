@@ -17,6 +17,10 @@ import (
 // HTTP status (HTTPStatus() int) keep it; others become 500.
 type CarBackend interface {
 	DeleteMessage(messageID string) (any, error)
+	// DeleteFailedMessage removes a failed outgoing message from this server.
+	// Google is asked when the id is a real Google message id; a Google error
+	// still deletes the local row. Sent and received messages are refused.
+	DeleteFailedMessage(messageID string) (any, error)
 	Contacts() (any, error)
 	StartConversation(numbers []string, groupName string) (any, error)
 	FolderConversations(folder string) (any, error)
@@ -44,6 +48,7 @@ type CarBackend interface {
 
 func (s *Server) registerCarRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("/api/app/messages/delete", s.handleCarDelete)
+	mux.HandleFunc("/api/app/messages/delete-failed", s.handleDeleteFailed)
 	mux.HandleFunc("/api/app/contacts", s.handleCarContacts)
 	mux.HandleFunc("/api/app/conversations/start", s.handleCarStart)
 	mux.HandleFunc("/api/app/folder", s.handleCarFolder)
@@ -282,6 +287,26 @@ func (s *Server) handleCarDelete(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v, err := b.DeleteMessage(req.MessageID)
+	writeCarResult(w, v, err)
+}
+
+// POST /api/app/messages/delete-failed {"message_id": "..."}
+// Removes a failed outgoing message from this server. Idempotent.
+func (s *Server) handleDeleteFailed(w http.ResponseWriter, r *http.Request) {
+	if !requireMethod(w, r, http.MethodPost) {
+		return
+	}
+	b := s.carBackend(w)
+	if b == nil {
+		return
+	}
+	var req struct {
+		MessageID string `json:"message_id"`
+	}
+	if !decodeJSONBody(w, r, &req) {
+		return
+	}
+	v, err := b.DeleteFailedMessage(req.MessageID)
 	writeCarResult(w, v, err)
 }
 

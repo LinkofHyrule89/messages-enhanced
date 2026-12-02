@@ -1,5 +1,10 @@
 # Changelog
 
+## android-v0.8.6
+
+- A message you sent that failed, or a send that has stayed on "Sending" for a few minutes, can be deleted from the chat. Long-press and the Delete next to the failed time both ask first. The copy is removed from this server even when Google never received it. Messages that did send still use the usual delete.
+- versionCode 48.
+
 ## android-v0.8.5
 
 - Group chats: the @mention list now hugs the matching names, and scrolls after five, instead of staying a tall empty panel. Tapping a name inserts that person, replacing the @ you were typing.

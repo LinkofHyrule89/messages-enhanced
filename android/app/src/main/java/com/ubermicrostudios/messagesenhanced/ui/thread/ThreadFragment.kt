@@ -244,7 +244,9 @@ class ThreadFragment : Fragment() {
                 if (message.mimeType.startsWith("image/")) viewModel.messageAction(message.messageId, "fullsize", quiet = true)
             },
             onMessageAction = { message, action ->
-                if (action == "resend") {
+                if (action == "delete-failed") {
+                    confirmDelete(listOf(message))
+                } else if (action == "resend") {
                     AlertDialog.Builder(requireContext())
                         .setMessage(R.string.resend_confirm)
                         .setNegativeButton(R.string.cancel, null)
@@ -840,7 +842,8 @@ class ThreadFragment : Fragment() {
     }
 
     private fun confirmDelete(messages: List<MessageDto>) {
-        val prompt = MessageActions.deletePrompt(messages.size, viewModel.state.value.sourcePlatform)
+        val failedOnly = messages.isNotEmpty() && messages.all { MessageActions.canDeleteFailed(it) }
+        val prompt = MessageActions.deletePrompt(messages.size, viewModel.state.value.sourcePlatform, failedOnly)
         val dialog = AlertDialog.Builder(requireContext())
             .setTitle(prompt.title)
             .setMessage(prompt.body)

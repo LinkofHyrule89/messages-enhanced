@@ -39,10 +39,67 @@ object MessageActions {
     private val sendingStatus = Regex("SENDING|YET_TO_SEND|VALIDATING|PROCESSING|AWAITING_RETRY|REVOCATION")
     private val readStatus = Regex("READ|DISPLAYED", RegexOption.IGNORE_CASE)
 
-    /** Web `SHEET` open rules: not while selecting, and not a local or in-flight row. */
-    fun canOpenMenu(message: MessageDto, selecting: Boolean): Boolean {
+    /** Same window as the server's outgoing placeholder match (`3 * time.Minute`). */
+    const val PLACEHOLDER_WINDOW_MS = 3 * 60 * 1000L
+
+    private val opaqueSendId = Regex(
+        """^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$|^[0-9a-f]{32}$""",
+        RegexOption.IGNORE_CASE,
+    )
+
+    /**
+     * Id the server stored. Optimistic rows are prefixed `local-` on this
+     * device; the server keeps the idempotency key that follows it.
+     */
+    fun failedDeleteId(message: MessageDto): String {
+        val id = message.messageId
+        return if (id.startsWith("local-")) id.removePrefix("local-") else id
+    }
+
+    /** OUTGOING_FAILED* or a bare FAILED. Canceled sends stay on the normal delete path. */
+    fun isOutgoingFailedStatus(status: String): Boolean {
+        val s = status.trim().uppercase()
+        return s.startsWith("OUTGOING_FAILED") || s == "FAILED"
+    }
+
+    /**
+     * A "Sending…" row that has been stuck longer than the echo window.
+     * Matches the server: tm-/tmp_ always, and a UUID or 32-hex id only when
+     * it has no sender.
+     */
+    fun isStaleSendingPlaceholder(message: MessageDto, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!message.isFromMe) return false
+        val status = message.status.uppercase()
+        if (status.contains("FAIL") || status.contains("CANCEL")) return false
+        if (!status.contains("SENDING") && !status.contains("YET_TO_SEND") &&
+            !status.contains("VALIDATING") && !status.contains("AWAITING_RETRY")
+        ) {
+            return false
+        }
+        val id = failedDeleteId(message)
+        // A local- id exists only on this device. tm-/tmp_ ids are the web
+        // client's keys. A bare UUID counts only with no sender, matching
+        // the server, so a Google message is not treated as a placeholder.
+        val placeholder = message.messageId.startsWith("local-") ||
+            id.startsWith("tm-") || id.startsWith("tmp_") ||
+            (opaqueSendId.matches(id) && message.senderName.isBlank() && message.senderNumber.isBlank())
+        if (!placeholder) return false
+        if (message.timestampMs <= 0L) return true
+        return nowMs - message.timestampMs >= PLACEHOLDER_WINDOW_MS
+    }
+
+    /** My message that failed, or a sending placeholder old enough to give up on. */
+    fun canDeleteFailed(message: MessageDto, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!message.isFromMe || message.messageId.isBlank()) return false
+        return isOutgoingFailedStatus(message.status) || isStaleSendingPlaceholder(message, nowMs)
+    }
+
+    /** Web `SHEET` open rules: not while selecting, and not a fresh local or in-flight row. */
+    fun canOpenMenu(message: MessageDto, selecting: Boolean, nowMs: Long = System.currentTimeMillis()): Boolean {
         if (selecting) return false
-        if (message.messageId.isBlank() || message.messageId.startsWith("local-")) return false
+        if (message.messageId.isBlank()) return false
+        if (canDeleteFailed(message, nowMs)) return true
+        if (message.messageId.startsWith("local-")) return false
         if (SwipeMath.isSendPlaceholder(message)) return false
         return true
     }
@@ -266,7 +323,14 @@ object MessageActions {
 
     data class DeletePrompt(val title: String, val body: String)
 
-    fun deletePrompt(count: Int, sourcePlatform: String): DeletePrompt {
+    fun deletePrompt(count: Int, sourcePlatform: String, failedOnly: Boolean = false): DeletePrompt {
+        if (failedOnly) {
+            val title = if (count > 1) "Delete $count unsent messages?" else "Delete this unsent message?"
+            return DeletePrompt(
+                title,
+                "It didn't send. It's removed from this server. If your phone has a copy, we'll ask Google to delete that too.",
+            )
+        }
         val title = if (count > 1) "Delete $count messages?" else "Delete this message?"
         val google = sourcePlatform.trim().lowercase().ifBlank { "sms" } == "sms"
         val body = if (google) {
@@ -282,9 +346,10 @@ object MessageActions {
         return if (count > 1) "$base ($count)" else base
     }
 
-    fun deletable(messages: List<MessageDto>): List<MessageDto> =
+    fun deletable(messages: List<MessageDto>, nowMs: Long = System.currentTimeMillis()): List<MessageDto> =
         messages.filter { message ->
-            !message.messageId.startsWith("local-") && !SwipeMath.isSendPlaceholder(message)
+            canDeleteFailed(message, nowMs) ||
+                (!message.messageId.startsWith("local-") && !SwipeMath.isSendPlaceholder(message))
         }
 
     fun selectedSorted(messages: List<MessageDto>, selectedIds: Set<String>): List<MessageDto> =
