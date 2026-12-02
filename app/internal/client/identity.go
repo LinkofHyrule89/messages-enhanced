@@ -23,6 +23,9 @@ import (
 // its field 3. Inside an id message, string field 2 wins over field 1.
 // A local send placeholder (tm-/tmp_/uuid) loses to a non-placeholder id
 // in the other slot so a temporary id cannot become the stored key.
+// The stored row keeps field 1 when it is set. Field 24, field 28, and the
+// read cursor (field 24 field 1, else field 1) are recorded as aliases so a
+// later payload that only carries the nested id updates that same row.
 //
 // Conversation id: message field 7, or conversation field 1. When that is
 // empty, SomeKindOfGroupID field 1, else its nested id (field 2, string 1)
@@ -52,6 +55,65 @@ const (
 func MessageID(msg *gmproto.Message) string {
 	id, _ := resolveMessageID(msg)
 	return id
+}
+
+// MessageReadCursorID is the id Google's read and reply RPCs address.
+// The web client (build 20261130) calls this message.Vb: field 24's field 1
+// when that is set, otherwise message field 1. Field 24's field 2 and field
+// 28 replace the display id (MessageID) and are not this cursor. MESSAGE_READ
+// puts Vb in request field 3, and a reply puts Vb in the reply payload.
+func MessageReadCursorID(msg *gmproto.Message) string {
+	if msg == nil {
+		return ""
+	}
+	field1, _ := anotherIDFields(msg.GetAnotherMessageID())
+	if id := strings.TrimSpace(field1); id != "" {
+		return id
+	}
+	return strings.TrimSpace(msg.GetMessageID())
+}
+
+// GoogleStoredIDs is every id Google attached to msg.
+// Canonical is field 1 when it is set, otherwise MessageID (the nested id).
+// Display is the nested id the web client shows. Cursor is message.Vb.
+// Extra holds the other field 24 / field 28 strings. The store records every
+// id other than Canonical as an alias of the row it keeps.
+func GoogleStoredIDs(msg *gmproto.Message) db.GoogleStoredIDs {
+	if msg == nil {
+		return db.GoogleStoredIDs{}
+	}
+	legacy := strings.TrimSpace(msg.GetMessageID())
+	canonical := legacy
+	if canonical == "" {
+		canonical = MessageID(msg)
+	}
+	field1, field2 := anotherIDFields(msg.GetAnotherMessageID())
+	rev1, rev2 := revisionIDFields(msg)
+	return db.GoogleStoredIDs{
+		Canonical: canonical,
+		Legacy:    legacy,
+		Display:   nestedDisplayID(field1, field2, rev1, rev2),
+		Cursor:    strings.TrimSpace(MessageReadCursorID(msg)),
+		Extra:     []string{field1, field2, rev1, rev2},
+	}
+}
+
+func nestedDisplayID(field1, field2, rev1, rev2 string) string {
+	from24 := preferID(field2, field1)
+	from28 := preferID(rev2, rev1)
+	id := from24
+	if from28 != "" && from28 != id {
+		id = from28
+	}
+	if isPlaceholderMessageID(id) {
+		for _, cand := range []string{from28, field1, rev1, field2, rev2} {
+			cand = strings.TrimSpace(cand)
+			if cand != "" && !isPlaceholderMessageID(cand) {
+				return cand
+			}
+		}
+	}
+	return strings.TrimSpace(id)
 }
 
 // MessageConversationID is the conversation id to store for msg.

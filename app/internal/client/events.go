@@ -150,7 +150,8 @@ func (h *EventHandler) handleClientReady(evt *events.ClientReady) {
 
 func (h *EventHandler) handleMessage(evt *libgm.WrappedMessage) {
 	msg := evt.Message
-	messageID := MessageID(msg)
+	ids := GoogleStoredIDs(msg)
+	messageID := ids.Canonical
 	conversationID := MessageConversationID(msg)
 	LogGoogleIDDebug(h.Logger, msg)
 	if messageID == "" || conversationID == "" {
@@ -162,12 +163,25 @@ func (h *EventHandler) handleMessage(evt *libgm.WrappedMessage) {
 		}
 		return
 	}
-	RecordMessageEncryption(h.Store, msg)
-	RecordMessageStatusText(h.Store, msg)
 	// A message deleted on the phone (or through DeleteMessage) comes back as
 	// an update with status MESSAGE_DELETED: drop the local row instead of
 	// re-storing it.
 	if msg.GetMessageStatus().GetStatus() == gmproto.MessageStatusType_MESSAGE_DELETED {
+		if h.Store != nil {
+			hint := &db.Message{
+				ConversationID: conversationID,
+				Body:           ExtractMessageBody(msg),
+				TimestampMS:    msg.GetTimestamp() / 1000,
+				IsFromMe:       MessageIsFromMe(msg),
+				SourcePlatform: "sms",
+			}
+			if media := ExtractMediaInfo(msg); media != nil {
+				hint.MediaID = media.MediaID
+			}
+			if keeper, err := h.Store.ResolveGoogleMessageID(ids, hint); err == nil && keeper != "" {
+				messageID = keeper
+			}
+		}
 		if existing, err := h.Store.GetMessageByID(messageID); err == nil && existing != nil && !existing.IsFromMe {
 			// Incoming message the sender deleted for everyone: keep a
 			// "This message was deleted" placeholder instead of vanishing.
@@ -197,6 +211,8 @@ func (h *EventHandler) handleMessage(evt *libgm.WrappedMessage) {
 		}
 		return
 	}
+	RecordMessageEncryption(h.Store, msg)
+	RecordMessageStatusText(h.Store, msg)
 	body := ExtractMessageBody(msg)
 	if IsLocationMessage(msg) {
 		body = LocationBody(body)
@@ -209,7 +225,7 @@ func (h *EventHandler) handleMessage(evt *libgm.WrappedMessage) {
 	}
 
 	dbMsg := &db.Message{
-		MessageID:      messageID,
+		MessageID:      ids.Canonical,
 		ConversationID: conversationID,
 		SenderName:     senderName,
 		SenderNumber:   senderNumber,
@@ -238,6 +254,14 @@ func (h *EventHandler) handleMessage(evt *libgm.WrappedMessage) {
 		}
 	}
 	dbMsg.ReplyToID = ExtractReplyToID(msg)
+	if h.Store != nil {
+		if keeper, err := h.Store.ResolveGoogleMessageID(ids, dbMsg); err != nil {
+			h.Logger.Error().Err(err).Str("conv_id", dbMsg.ConversationID).Msg("Failed to resolve Google message id")
+			return
+		} else if keeper != "" {
+			dbMsg.MessageID = keeper
+		}
+	}
 
 	// iMessage tapbacks (e.g. `Loved "see you then"`) arrive from iPhones as
 	// plain SMS/RCS text. Convert them into an emoji reaction on the message
@@ -279,7 +303,7 @@ func (h *EventHandler) handleMessage(evt *libgm.WrappedMessage) {
 	}
 	bodyArrived := strings.TrimSpace(prevBody) == "" && strings.TrimSpace(dbMsg.Body) != ""
 
-	if err := h.Store.UpsertMessage(dbMsg); err != nil {
+	if err := h.Store.UpsertGoogleMessage(dbMsg, ids); err != nil {
 		h.Logger.Error().Err(err).Str("msg_id", dbMsg.MessageID).Msg("Failed to store message")
 		return
 	}

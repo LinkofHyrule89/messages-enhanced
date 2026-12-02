@@ -50,6 +50,71 @@ func TestMessageIDFallsBackToNestedIDs(t *testing.T) {
 	}
 }
 
+func TestGoogleStoredIDsKeepsLegacyField(t *testing.T) {
+	msg := &gmproto.Message{
+		MessageID: "202085",
+		AnotherMessageID: &gmproto.AnotherMessageID{
+			MessageID: "vb-cursor",
+			AnotherID: "MxDisplayExample",
+		},
+	}
+	ids := GoogleStoredIDs(msg)
+	if ids.Canonical != "202085" || ids.Legacy != "202085" || ids.Display != "MxDisplayExample" || ids.Cursor != "vb-cursor" {
+		t.Fatalf("ids = %+v", ids)
+	}
+	if !ids.Matches("202085") || !ids.Matches("MxDisplayExample") || !ids.Matches("vb-cursor") {
+		t.Fatal("payload ids must all match the stored row")
+	}
+
+	nestedOnly := &gmproto.Message{
+		AnotherMessageID: &gmproto.AnotherMessageID{
+			MessageID: "vb-cursor",
+			AnotherID: "MxDisplayExample",
+		},
+	}
+	ids = GoogleStoredIDs(nestedOnly)
+	if ids.Canonical != "MxDisplayExample" || ids.Legacy != "" || ids.Cursor != "vb-cursor" {
+		t.Fatalf("nested ids = %+v", ids)
+	}
+}
+
+func TestMessageReadCursorIDUsesField24Field1(t *testing.T) {
+	msg := &gmproto.Message{
+		MessageID: "field-1",
+		AnotherMessageID: &gmproto.AnotherMessageID{
+			MessageID: "rpc-cursor",
+			AnotherID: "display-id",
+		},
+	}
+	setUnknownMessage(msg, 28, nestedBytes(3, idMessage("revision-id", "")))
+	if got := MessageReadCursorID(msg); got != "rpc-cursor" {
+		t.Fatalf("cursor = %q, want field 24 field 1", got)
+	}
+	if got := MessageID(msg); got != "field-1" {
+		t.Fatalf("stored id = %q, want the primary id", got)
+	}
+
+	nestedOnly := &gmproto.Message{
+		AnotherMessageID: &gmproto.AnotherMessageID{
+			MessageID: "rpc-cursor",
+			AnotherID: "display-id",
+		},
+	}
+	if got := MessageReadCursorID(nestedOnly); got != "rpc-cursor" {
+		t.Fatalf("nested cursor = %q", got)
+	}
+	if got := MessageID(nestedOnly); got != "display-id" {
+		t.Fatalf("display id = %q, want field 24 field 2", got)
+	}
+
+	displayOnly := &gmproto.Message{
+		AnotherMessageID: &gmproto.AnotherMessageID{AnotherID: "display-id"},
+	}
+	if got := MessageReadCursorID(displayOnly); got != "" {
+		t.Fatalf("cursor without field 1 = %q, want empty", got)
+	}
+}
+
 func TestMessageIDPrefersRealIDOverPlaceholder(t *testing.T) {
 	msg := &gmproto.Message{
 		AnotherMessageID: &gmproto.AnotherMessageID{

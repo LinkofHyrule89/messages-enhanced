@@ -98,12 +98,14 @@ func (a *App) SendTextToConversation(conversationID, body string) (*db.Conversat
 		}
 		resp, err := sendGoogleTextPayload(a, payload)
 		if err != nil {
+			LogGoogleSendFailure(a.Logger, conversationID, nil, err)
 			if !a.HandleGoogleAuthExpiredError(err) {
 				a.RecordGoogleSendError(err)
 			}
 			return conv, nil, fmt.Errorf("send Google message: %w", err)
 		}
 		if resp.GetStatus() != gmproto.SendMessageResponse_SUCCESS {
+			LogGoogleSendFailure(a.Logger, conversationID, resp, nil)
 			a.RecordGoogleSendOutcomeWithPhone(false, a.GooglePhoneResponding())
 			return conv, nil, fmt.Errorf("%s", GoogleSendRejectedMessage(resp.GetStatus().String(), a.GooglePhoneResponding()))
 		}
@@ -136,9 +138,21 @@ func GoogleSendRejectedMessage(status string, phoneResponding bool) string {
 		return "send failed (Google Messages returned " + status + "): your phone isn't responding to OpenMessage right now. " +
 			"Make sure your phone is on and connected to the internet, then try again."
 	}
-	return "send failed (Google Messages returned " + status + "). If this keeps happening your phone has " +
-		"likely unlinked OpenMessage - open Platforms -> Google Messages -> Pair again. " +
-		"Also confirm Messages is set as your phone's default SMS app."
+	switch status {
+	case gmproto.SendMessageResponse_FAILURE_2.String():
+		// The phone rejected the RPC and did not create the message. The same
+		// payload gets the same status, so this is not retried automatically.
+		return "send failed (Google Messages returned FAILURE_2): your phone rejected this message and did not send it. " +
+			"You can try again. If this was a reply, send it as a new message."
+	case gmproto.SendMessageResponse_FAILURE_3.String():
+		return "send failed (Google Messages returned FAILURE_3): your phone reported a temporary error. Try again."
+	case gmproto.SendMessageResponse_FAILURE_4.String():
+		return "send failed (Google Messages returned FAILURE_4): Messages is not your phone's default SMS app."
+	default:
+		return "send failed (Google Messages returned " + status + "). If this keeps happening your phone has " +
+			"likely unlinked OpenMessage - open Platforms -> Google Messages -> Pair again. " +
+			"Also confirm Messages is set as your phone's default SMS app."
+	}
 }
 
 func normalizeConversationPlatform(platform string) string {

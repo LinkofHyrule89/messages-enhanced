@@ -175,9 +175,11 @@ func (a *App) sendSMSMedia(conversationID string, data []byte, filename, mime, c
 	payload := BuildSendMediaPayload(conversationID, media, myParticipantID, simPayload)
 	resp, err := cli.GM.SendMessage(payload)
 	if err != nil {
+		LogGoogleSendFailure(a.Logger, conversationID, nil, err)
 		return nil, fmt.Errorf("send message: %w", err)
 	}
 	if resp.GetStatus() != gmproto.SendMessageResponse_SUCCESS {
+		LogGoogleSendFailure(a.Logger, conversationID, resp, nil)
 		return nil, fmt.Errorf("send failed: %s", resp.GetStatus().String())
 	}
 	msg := &db.Message{
@@ -245,12 +247,15 @@ func (a *App) sendSMSText(conversationID, body, replyToID string) (*db.Message, 
 		return nil, fmt.Errorf("get conversation: %w", err)
 	}
 	myParticipantID, simPayload := ExtractSIMAndParticipant(conv)
-	payload := BuildSendPayload(conversationID, body, replyToID, myParticipantID, simPayload)
+	wireReply := a.PrepareGoogleReplyID(conversationID, replyToID)
+	payload := BuildSendPayload(conversationID, body, wireReply, myParticipantID, simPayload)
 	resp, err := cli.GM.SendMessage(payload)
 	if err != nil {
+		LogGoogleSendFailure(a.Logger, conversationID, nil, err)
 		return nil, fmt.Errorf("send message: %w", err)
 	}
 	if resp.GetStatus() != gmproto.SendMessageResponse_SUCCESS {
+		LogGoogleSendFailure(a.Logger, conversationID, resp, nil)
 		return nil, fmt.Errorf("send failed: %s", resp.GetStatus().String())
 	}
 	msg := &db.Message{

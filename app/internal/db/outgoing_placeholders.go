@@ -607,14 +607,22 @@ func (s *Store) DeleteMessageIfExists(messageID string) (bool, error) {
 	return n > 0, nil
 }
 
-// MessageExists reports whether a message with this ID is stored.
+// MessageExists reports whether a message with this ID is stored. An alias of
+// a stored Google message counts, so a nested display id still finds the row.
 func (s *Store) MessageExists(messageID string) (bool, error) {
 	var one int
 	err := s.db.QueryRow(`SELECT 1 FROM messages WHERE message_id = ? LIMIT 1`, messageID).Scan(&one)
-	if err == sql.ErrNoRows {
-		return false, nil
+	if err == nil {
+		return true, nil
 	}
-	return err == nil, err
+	if err != sql.ErrNoRows {
+		return false, err
+	}
+	canon, err := s.CanonicalMessageID(messageID)
+	if err != nil {
+		return false, err
+	}
+	return canon != "", nil
 }
 
 // outgoingPlaceholderCleanupTask names the one-time startup sweep in

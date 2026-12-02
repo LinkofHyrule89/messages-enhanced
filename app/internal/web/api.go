@@ -736,6 +736,7 @@ func APIHandlerWithOptions(store *db.Store, cli *client.Client, logger zerolog.L
 		sendStartedMS := time.Now().UnixMilli()
 		resp, err := cli.GM.SendMessage(payload)
 		if err != nil {
+			app.LogGoogleSendFailure(logger, convID, nil, err)
 			authExpired := markGoogleAuthExpired(err)
 			if !authExpired {
 				recordGoogleSendError(err)
@@ -755,6 +756,7 @@ func APIHandlerWithOptions(store *db.Store, cli *client.Client, logger zerolog.L
 		}
 		success := resp.GetStatus() == gmproto.SendMessageResponse_SUCCESS
 		if !success {
+			app.LogGoogleSendFailure(logger, convID, resp, nil)
 			now := time.Now().UnixMilli()
 			_ = recordOutgoingMessage(&db.Message{
 				MessageID:      payload.TmpID,
@@ -1825,17 +1827,36 @@ func APIHandlerWithOptions(store *db.Store, cli *client.Client, logger zerolog.L
 
 		myParticipantID, simPayload := app.ExtractSIMAndParticipant(conv)
 
-		payload := app.BuildSendPayloadWithTmpID(req.ConversationID, req.Message, req.ReplyToID, myParticipantID, simPayload, idempotencyKey)
+		replyToID := app.PrepareGoogleReplyID(logger, req.ConversationID, req.ReplyToID, func() ([]*gmproto.Message, error) {
+			page, ferr := cli.GM.FetchMessages(req.ConversationID, app.GoogleReplyLookupCount, nil)
+			if ferr != nil {
+				return nil, ferr
+			}
+			if page == nil {
+				return nil, nil
+			}
+			return page.GetMessages(), nil
+		}, func(id string) string {
+			if store == nil {
+				return ""
+			}
+			vb, cerr := store.GoogleCursorID(id)
+			if cerr != nil {
+				return ""
+			}
+			return vb
+		})
+		payload := app.BuildSendPayloadWithTmpID(req.ConversationID, req.Message, replyToID, myParticipantID, simPayload, idempotencyKey)
 
 		logger.Info().
 			Str("conv_id", req.ConversationID).
-			Str("participant_id", myParticipantID).
 			Bool("has_sim", simPayload != nil).
 			Msg("Sending message")
 
 		sendStartedMS := time.Now().UnixMilli()
 		resp, err := cli.GM.SendMessage(payload)
 		if err != nil {
+			app.LogGoogleSendFailure(logger, req.ConversationID, nil, err)
 			authExpired := markGoogleAuthExpired(err)
 			if !authExpired {
 				recordGoogleSendError(err)
@@ -1855,11 +1876,12 @@ func APIHandlerWithOptions(store *db.Store, cli *client.Client, logger zerolog.L
 		}
 		success := resp.GetStatus() == gmproto.SendMessageResponse_SUCCESS
 		if !success {
-			// Google Messages returned a non-SUCCESS status (UNKNOWN,
-			// FAILURE_2/3/4 — typically "not default SMS app" or RCS/SMS
-			// delivery failure). Persist a FAILED placeholder row so the
-			// user can see the attempt, and surface a clear HTTP error
-			// to the UI instead of silently swallowing the failure.
+			// Google returned a non-SUCCESS SendMessageResponse status.
+			// FAILURE_2 is a permanent phone rejection (the message is not
+			// created). FAILURE_3 is temporary. FAILURE_4 is "not the default
+			// SMS app". The same payload is not retried. Persist a FAILED
+			// placeholder so the attempt stays visible, and return HTTP 502.
+			app.LogGoogleSendFailure(logger, req.ConversationID, resp, nil)
 			now := time.Now().UnixMilli()
 			_ = recordOutgoingMessage(&db.Message{
 				MessageID:      payload.TmpID,
@@ -2551,6 +2573,7 @@ func APIHandlerWithOptions(store *db.Store, cli *client.Client, logger zerolog.L
 
 		resp, err := cli.GM.SendMessage(payload)
 		if err != nil {
+			app.LogGoogleSendFailure(logger, draft.ConversationID, nil, err)
 			if !markGoogleAuthExpired(err) {
 				recordGoogleSendError(err)
 			}
@@ -2559,6 +2582,7 @@ func APIHandlerWithOptions(store *db.Store, cli *client.Client, logger zerolog.L
 		}
 		success := resp.GetStatus() == gmproto.SendMessageResponse_SUCCESS
 		if !success {
+			app.LogGoogleSendFailure(logger, draft.ConversationID, resp, nil)
 			now := time.Now().UnixMilli()
 			_ = recordOutgoingMessage(&db.Message{
 				MessageID:      payload.TmpID,

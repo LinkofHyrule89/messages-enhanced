@@ -175,12 +175,14 @@ func sendMessageHandler(a *app.App, v2Options ...*V2Dependencies) server.ToolHan
 			payload := app.BuildSendPayload(convID, message, "", myParticipantID, simPayload)
 			resp, err := sendGoogleTextPayload(a, payload)
 			if err != nil {
+				app.LogGoogleSendFailure(a.Logger, convID, nil, err)
 				if !a.HandleGoogleAuthExpiredError(err) {
 					a.RecordGoogleSendError(err)
 				}
 				return errorResult(fmt.Sprintf("failed to send: %v", err)), nil
 			}
 			if resp.GetStatus() != gmproto.SendMessageResponse_SUCCESS {
+				app.LogGoogleSendFailure(a.Logger, convID, resp, nil)
 				a.RecordGoogleSendOutcomeWithPhone(false, a.GooglePhoneResponding())
 				return errorResult(app.GoogleSendRejectedMessage(resp.GetStatus().String(), a.GooglePhoneResponding())), nil
 			}
