@@ -89,9 +89,10 @@ func (a *App) MarkReadOnGoogle(conversationID string) (string, error) {
 }
 
 // googleReadCursor prefers the id the web client sends (message.Vb) from a
-// live page. A stored display id is used only when that page is empty or the
-// lookup itself fails, and never when the page shows the display id has no
-// cursor. source is "live" or "local".
+// live page. When that page is empty or the lookup fails, a cursor saved
+// with the stored row is used so a legacy id still mark-reads as Vb. A
+// stored display id is not sent when the page has messages and none of them
+// carry a cursor. source is "live", "stored", or "local".
 func (a *App) googleReadCursor(gm GMClient, conversationID, localGen string) (string, string, error) {
 	resp, err := gm.FetchMessages(conversationID, markReadFetchCount, nil)
 	if err != nil {
@@ -100,6 +101,9 @@ func (a *App) googleReadCursor(gm GMClient, conversationID, localGen string) (st
 			return "", "", err
 		}
 		logGoogleRPC(a.Logger, conversationID, "Google mark read lookup failed", err)
+		if vb := a.storedGoogleCursor(localGen); vb != "" {
+			return vb, "stored", nil
+		}
 		return localGen, "local", nil
 	}
 	page := []*gmproto.Message(nil)
@@ -112,6 +116,9 @@ func (a *App) googleReadCursor(gm GMClient, conversationID, localGen string) (st
 	if len(page) > 0 {
 		a.Logger.Warn().Str("conv_id", conversationID).Msg("Google mark read skipped: no read cursor")
 		return "", "live", nil
+	}
+	if vb := a.storedGoogleCursor(localGen); vb != "" {
+		return vb, "stored", nil
 	}
 	return localGen, "local", nil
 }

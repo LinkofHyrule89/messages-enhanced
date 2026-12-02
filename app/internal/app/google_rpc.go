@@ -120,9 +120,9 @@ func googleProtoTombstone(msg *gmproto.Message) bool {
 // AdjustGoogleReplyTarget returns the reply id to put on the send RPC.
 // action is "unchanged", "remapped", "dropped_placeholder", or "dropped_no_cursor".
 // A local placeholder is dropped so the text still sends. A stored display id
-// (field 24 field 2 / field 28) is rewritten to the read cursor when this page
-// contains that message. An id that is not on the page is left alone: older
-// messages still use field 1, which is already the cursor.
+// (field 24 field 2 / field 28) or the legacy field-1 id is rewritten to the
+// read cursor when this page contains that message. An id that is not on the
+// page is left alone so the caller can apply a cursor saved with the row.
 func AdjustGoogleReplyTarget(messages []*gmproto.Message, replyToID string) (string, string) {
 	replyToID = strings.TrimSpace(replyToID)
 	if replyToID == "" {
@@ -136,7 +136,7 @@ func AdjustGoogleReplyTarget(messages []*gmproto.Message, replyToID string) (str
 		if msg == nil {
 			continue
 		}
-		if client.MessageReadCursorID(msg) == replyToID || client.MessageID(msg) == replyToID {
+		if client.GoogleStoredIDs(msg).Matches(replyToID) {
 			matched = msg
 			break
 		}
@@ -156,8 +156,9 @@ func AdjustGoogleReplyTarget(messages []*gmproto.Message, replyToID string) (str
 
 // PrepareGoogleReplyID resolves replyToID against one page of live messages.
 // fetch is called only when the id is not a local placeholder. A fetch error
-// keeps the original id.
-func PrepareGoogleReplyID(logger zerolog.Logger, conversationID, replyToID string, fetch func() ([]*gmproto.Message, error)) string {
+// keeps the original id. storedCursor, when set, supplies the Vb saved for a
+// message that is not on this page (a legacy stored id whose cursor differs).
+func PrepareGoogleReplyID(logger zerolog.Logger, conversationID, replyToID string, fetch func() ([]*gmproto.Message, error), storedCursor ...func(string) string) string {
 	replyToID = strings.TrimSpace(replyToID)
 	if replyToID == "" {
 		return ""
@@ -167,18 +168,33 @@ func PrepareGoogleReplyID(logger zerolog.Logger, conversationID, replyToID strin
 		return adjusted
 	}
 	if fetch == nil {
-		return replyToID
+		return applyStoredReplyCursor(logger, conversationID, replyToID, storedCursor)
 	}
 	msgs, err := fetch()
 	if err != nil {
 		logGoogleRPC(logger, conversationID, "Google reply lookup failed", err)
-		return replyToID
+		return applyStoredReplyCursor(logger, conversationID, replyToID, storedCursor)
 	}
 	adjusted, action := AdjustGoogleReplyTarget(msgs, replyToID)
+	if action == "unchanged" {
+		return applyStoredReplyCursor(logger, conversationID, adjusted, storedCursor)
+	}
 	if action == "remapped" || action == "dropped_no_cursor" {
 		logger.Info().Str("conv_id", conversationID).Str("reply_adjust", action).Msg("Google reply target adjusted")
 	}
 	return adjusted
+}
+
+func applyStoredReplyCursor(logger zerolog.Logger, conversationID, replyToID string, storedCursor []func(string) string) string {
+	if replyToID == "" || len(storedCursor) == 0 || storedCursor[0] == nil {
+		return replyToID
+	}
+	vb := strings.TrimSpace(storedCursor[0](replyToID))
+	if vb == "" || vb == replyToID || db.IsOutgoingPlaceholderID(vb) || db.IsOpaqueClientPlaceholderID(vb) {
+		return replyToID
+	}
+	logger.Info().Str("conv_id", conversationID).Str("reply_adjust", "remapped_stored").Msg("Google reply target adjusted")
+	return vb
 }
 
 // PrepareGoogleReplyID resolves a reply target using the live Google client.
@@ -196,5 +212,16 @@ func (a *App) PrepareGoogleReplyID(conversationID, replyToID string) string {
 			return nil, err
 		}
 		return resp.GetMessages(), nil
-	})
+	}, a.storedGoogleCursor)
+}
+
+func (a *App) storedGoogleCursor(id string) string {
+	if a == nil || a.Store == nil {
+		return ""
+	}
+	vb, err := a.Store.GoogleCursorID(id)
+	if err != nil {
+		return ""
+	}
+	return vb
 }

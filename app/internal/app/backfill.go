@@ -586,7 +586,9 @@ func (a *App) reconcileRecentConversationMessages(gm GMClient, convID string, cl
 		if localLatestTS == 0 {
 			return storedAny, false
 		}
-		if reconcileBatchReachedLocalBoundary(msgs, localLatestTS, localLatestID) {
+		if reconcileBatchReachedLocalBoundary(msgs, localLatestTS, localLatestID, func(msg *gmproto.Message) bool {
+			return googlePayloadMatchesStoredID(a.Store, msg, localLatestID)
+		}) {
 			return storedAny, false
 		}
 
@@ -641,7 +643,7 @@ func (a *App) refreshPendingMediaMessageAttempt(convID, messageID string) (bool,
 		}
 
 		for _, msg := range msgs {
-			if strings.TrimSpace(client.MessageID(msg)) != messageID {
+			if !googlePayloadMatchesStoredID(a.Store, msg, messageID) {
 				continue
 			}
 			a.storeMessage(msg)
@@ -672,7 +674,7 @@ func (a *App) pendingMediaRefreshResolved(msg *gmproto.Message) (bool, bool) {
 	return true, false
 }
 
-func reconcileBatchReachedLocalBoundary(msgs []*gmproto.Message, localLatestTS int64, localLatestID string) bool {
+func reconcileBatchReachedLocalBoundary(msgs []*gmproto.Message, localLatestTS int64, localLatestID string, same func(*gmproto.Message) bool) bool {
 	if localLatestTS == 0 || len(msgs) == 0 {
 		return true
 	}
@@ -683,12 +685,41 @@ func reconcileBatchReachedLocalBoundary(msgs []*gmproto.Message, localLatestTS i
 		if ts < oldestTS {
 			oldestTS = ts
 		}
-		if localLatestID != "" && client.MessageID(msg) == localLatestID {
+		if localLatestID == "" {
+			continue
+		}
+		if same != nil && same(msg) {
+			return true
+		}
+		if same == nil && client.MessageID(msg) == localLatestID {
 			return true
 		}
 	}
 
 	return oldestTS < localLatestTS
+}
+
+// googlePayloadMatchesStoredID reports whether msg is the message stored
+// under storedID, including a nested display id or read cursor for that row.
+func googlePayloadMatchesStoredID(store *db.Store, msg *gmproto.Message, storedID string) bool {
+	storedID = strings.TrimSpace(storedID)
+	if msg == nil || storedID == "" {
+		return false
+	}
+	ids := client.GoogleStoredIDs(msg)
+	if ids.Matches(storedID) {
+		return true
+	}
+	if store == nil {
+		return false
+	}
+	for _, id := range ids.LookupIDs() {
+		ok, err := store.GoogleIDRefersTo(id, storedID)
+		if err == nil && ok {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *App) storeConversation(conv *gmproto.Conversation) error {
@@ -749,23 +780,37 @@ func (a *App) storeMessage(msg *gmproto.Message) {
 	if msg == nil {
 		return
 	}
-	messageID := client.MessageID(msg)
+	ids := client.GoogleStoredIDs(msg)
+	messageID := ids.Canonical
 	conversationID := client.MessageConversationID(msg)
 	client.LogGoogleIDDebug(a.Logger, msg)
 	if messageID == "" || conversationID == "" {
 		client.LogSkippedMessage(a.Logger, msg)
 		return
 	}
-	client.RecordMessageEncryption(a.Store, msg)
-	client.RecordMessageStatusText(a.Store, msg)
 	if msg.GetMessageStatus().GetStatus() == gmproto.MessageStatusType_MESSAGE_DELETED {
 		// Deleted in Google Messages: never re-store it, but an incoming
 		// message we already have becomes a "This message was deleted" placeholder.
+		hint := &db.Message{
+			ConversationID: conversationID,
+			Body:           client.ExtractMessageBody(msg),
+			TimestampMS:    msg.GetTimestamp() / 1000,
+			IsFromMe:       client.MessageIsFromMe(msg),
+			SourcePlatform: "sms",
+		}
+		if media := client.ExtractMediaInfo(msg); media != nil {
+			hint.MediaID = media.MediaID
+		}
+		if keeper, err := a.Store.ResolveGoogleMessageID(ids, hint); err == nil && keeper != "" {
+			messageID = keeper
+		}
 		if old, err := a.Store.GetMessageByID(messageID); err == nil && old != nil && !old.IsFromMe && old.Status != db.StatusMessageDeleted {
 			_ = a.Store.MarkMessageDeletedForEveryone(old.MessageID)
 		}
 		return
 	}
+	client.RecordMessageEncryption(a.Store, msg)
+	client.RecordMessageStatusText(a.Store, msg)
 	body := client.ExtractMessageBody(msg)
 	senderName, senderNumber := client.ExtractSenderInfo(msg)
 
@@ -775,7 +820,7 @@ func (a *App) storeMessage(msg *gmproto.Message) {
 	}
 
 	dbMsg := &db.Message{
-		MessageID:      messageID,
+		MessageID:      ids.Canonical,
 		ConversationID: conversationID,
 		SenderName:     senderName,
 		SenderNumber:   senderNumber,
@@ -798,6 +843,12 @@ func (a *App) storeMessage(msg *gmproto.Message) {
 		}
 	}
 	dbMsg.ReplyToID = client.ExtractReplyToID(msg)
+	if keeper, err := a.Store.ResolveGoogleMessageID(ids, dbMsg); err != nil {
+		a.Logger.Error().Err(err).Str("conv_id", dbMsg.ConversationID).Msg("Failed to resolve Google message id")
+		return
+	} else if keeper != "" {
+		dbMsg.MessageID = keeper
+	}
 
 	// Skip empty contentless stubs so backfill doesn't repopulate "Empty
 	// message" rows that the live path and startup repair remove.
@@ -814,7 +865,7 @@ func (a *App) storeMessage(msg *gmproto.Message) {
 			prevBody = existing.Body
 		}
 	}
-	if err := a.Store.UpsertMessage(dbMsg); err != nil {
+	if err := a.Store.UpsertGoogleMessage(dbMsg, ids); err != nil {
 		a.Logger.Error().Err(err).Str("msg_id", dbMsg.MessageID).Msg("Failed to store backfill message")
 		return
 	}

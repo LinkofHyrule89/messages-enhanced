@@ -98,6 +98,34 @@ func TestMarkReadUsesLiveCursorNotStoredDisplayID(t *testing.T) {
 	}
 }
 
+func TestMarkReadUsesStoredCursorForLegacyIDWhenPageIsEmpty(t *testing.T) {
+	mock := &mockGMClient{}
+	a := newTestApp(t, mock)
+	if err := a.Store.UpsertConversation(&db.Conversation{ConversationID: "c1", SourcePlatform: "sms"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Store.UpsertGoogleMessage(&db.Message{
+		MessageID: "202085", ConversationID: "c1", TimestampMS: 1000,
+		Status: "INCOMING_COMPLETE", Body: "hi", SourcePlatform: "sms",
+	}, db.GoogleStoredIDs{
+		Canonical: "202085",
+		Legacy:    "202085",
+		Display:   "MxDisplayExample",
+		Cursor:    "vb-cursor",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if scope, err := a.MarkReadOnGoogle("c1"); err != nil || scope != "google" {
+		t.Fatalf("scope=%q err=%v", scope, err)
+	}
+	mock.mu.Lock()
+	calls := append([][2]string{}, mock.markReadCalls...)
+	mock.mu.Unlock()
+	if len(calls) != 1 || calls[0] != [2]string{"c1", "vb-cursor"} {
+		t.Fatalf("MarkRead calls = %v, want the stored cursor", calls)
+	}
+}
+
 func TestMarkReadSkipsUUIDPlaceholderWhenPageIsEmpty(t *testing.T) {
 	mock := &mockGMClient{}
 	a := newTestApp(t, mock)

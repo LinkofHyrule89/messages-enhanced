@@ -71,6 +71,36 @@ func TestAdjustGoogleReplyTargetRemapsDisplayID(t *testing.T) {
 	if got != "older-field-1" || action != "unchanged" {
 		t.Fatalf("unknown id -> %q %s", got, action)
 	}
+
+	legacy := []*gmproto.Message{{
+		MessageID: "202085",
+		AnotherMessageID: &gmproto.AnotherMessageID{
+			MessageID: "vb-cursor",
+			AnotherID: "MxDisplayExample",
+		},
+	}}
+	got, action = AdjustGoogleReplyTarget(legacy, "202085")
+	if got != "vb-cursor" || action != "remapped" {
+		t.Fatalf("legacy id -> %q %s", got, action)
+	}
+	got, action = AdjustGoogleReplyTarget(legacy, "MxDisplayExample")
+	if got != "vb-cursor" || action != "remapped" {
+		t.Fatalf("display id on a legacy message -> %q %s", got, action)
+	}
+}
+
+func TestPrepareGoogleReplyIDUsesStoredCursorForLegacyID(t *testing.T) {
+	got := PrepareGoogleReplyID(zerolog.Nop(), "c1", "202085", func() ([]*gmproto.Message, error) {
+		return nil, nil
+	}, func(id string) string {
+		if id == "202085" {
+			return "vb-cursor"
+		}
+		return ""
+	})
+	if got != "vb-cursor" {
+		t.Fatalf("stored cursor = %q", got)
+	}
 }
 
 func TestGoogleReadCursorSkipsTombstoneAndPlaceholder(t *testing.T) {

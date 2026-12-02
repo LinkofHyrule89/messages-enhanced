@@ -482,6 +482,11 @@ func repairStartupArtifacts(logger zerolog.Logger, store *db.Store) {
 	} else if ran {
 		logger.Info().Int("removed", removed).Msg("One-time cleanup of Android and transport-request send placeholders")
 	}
+	if removed, err := store.CleanupDuplicateGoogleMessages(); err != nil {
+		logger.Warn().Err(err).Msg("Failed to merge duplicate Google message rows")
+	} else if removed > 0 {
+		logger.Info().Int("removed", removed).Msg("Removed duplicate Google message copies stored under a second id")
+	}
 	if removed, err := store.RepairEmptyStubMessages(); err != nil {
 		logger.Warn().Err(err).Msg("Failed to remove empty stub messages")
 	} else if removed > 0 {

@@ -1836,6 +1836,15 @@ func APIHandlerWithOptions(store *db.Store, cli *client.Client, logger zerolog.L
 				return nil, nil
 			}
 			return page.GetMessages(), nil
+		}, func(id string) string {
+			if store == nil {
+				return ""
+			}
+			vb, cerr := store.GoogleCursorID(id)
+			if cerr != nil {
+				return ""
+			}
+			return vb
 		})
 		payload := app.BuildSendPayloadWithTmpID(req.ConversationID, req.Message, replyToID, myParticipantID, simPayload, idempotencyKey)
 

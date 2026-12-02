@@ -50,6 +50,34 @@ func TestMessageIDFallsBackToNestedIDs(t *testing.T) {
 	}
 }
 
+func TestGoogleStoredIDsKeepsLegacyField(t *testing.T) {
+	msg := &gmproto.Message{
+		MessageID: "202085",
+		AnotherMessageID: &gmproto.AnotherMessageID{
+			MessageID: "vb-cursor",
+			AnotherID: "MxDisplayExample",
+		},
+	}
+	ids := GoogleStoredIDs(msg)
+	if ids.Canonical != "202085" || ids.Legacy != "202085" || ids.Display != "MxDisplayExample" || ids.Cursor != "vb-cursor" {
+		t.Fatalf("ids = %+v", ids)
+	}
+	if !ids.Matches("202085") || !ids.Matches("MxDisplayExample") || !ids.Matches("vb-cursor") {
+		t.Fatal("payload ids must all match the stored row")
+	}
+
+	nestedOnly := &gmproto.Message{
+		AnotherMessageID: &gmproto.AnotherMessageID{
+			MessageID: "vb-cursor",
+			AnotherID: "MxDisplayExample",
+		},
+	}
+	ids = GoogleStoredIDs(nestedOnly)
+	if ids.Canonical != "MxDisplayExample" || ids.Legacy != "" || ids.Cursor != "vb-cursor" {
+		t.Fatalf("nested ids = %+v", ids)
+	}
+}
+
 func TestMessageReadCursorIDUsesField24Field1(t *testing.T) {
 	msg := &gmproto.Message{
 		MessageID: "field-1",

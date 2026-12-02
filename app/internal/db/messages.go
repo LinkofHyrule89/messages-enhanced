@@ -388,6 +388,18 @@ func (s *Store) searchMessagesLike(query string, f SearchFilter) ([]*Message, er
 }
 
 func (s *Store) GetMessageByID(messageID string) (*Message, error) {
+	m, err := s.getMessageByExactID(messageID)
+	if err != nil || m != nil {
+		return m, err
+	}
+	canon, err := s.CanonicalMessageID(messageID)
+	if err != nil || canon == "" || canon == strings.TrimSpace(messageID) {
+		return nil, err
+	}
+	return s.getMessageByExactID(canon)
+}
+
+func (s *Store) getMessageByExactID(messageID string) (*Message, error) {
 	row := s.db.QueryRow(`
 		SELECT `+messageColumns+`
 		FROM messages WHERE message_id = ?

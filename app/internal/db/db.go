@@ -357,6 +357,16 @@ func (s *Store) migrate() error {
 	-- filter on sender_number; without this they full-scan the messages table.
 	CREATE INDEX IF NOT EXISTS idx_messages_sender ON messages(sender_number);
 
+	-- Alternate Google ids (legacy field 1, nested display id, read/reply cursor)
+	-- for one stored messages.message_id. Echoes, reactions, edits, and reconcile
+	-- paging look up either form and land on the same row.
+	CREATE TABLE IF NOT EXISTS message_aliases (
+		alias TEXT PRIMARY KEY,
+		message_id TEXT NOT NULL,
+		kind TEXT NOT NULL DEFAULT ''
+	);
+	CREATE INDEX IF NOT EXISTS idx_message_aliases_message ON message_aliases(message_id);
+
 	CREATE TABLE IF NOT EXISTS contacts (
 		contact_id TEXT PRIMARY KEY,
 		name TEXT NOT NULL DEFAULT '',
