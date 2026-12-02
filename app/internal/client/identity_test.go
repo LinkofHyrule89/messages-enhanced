@@ -50,6 +50,43 @@ func TestMessageIDFallsBackToNestedIDs(t *testing.T) {
 	}
 }
 
+func TestMessageReadCursorIDUsesField24Field1(t *testing.T) {
+	msg := &gmproto.Message{
+		MessageID: "field-1",
+		AnotherMessageID: &gmproto.AnotherMessageID{
+			MessageID: "rpc-cursor",
+			AnotherID: "display-id",
+		},
+	}
+	setUnknownMessage(msg, 28, nestedBytes(3, idMessage("revision-id", "")))
+	if got := MessageReadCursorID(msg); got != "rpc-cursor" {
+		t.Fatalf("cursor = %q, want field 24 field 1", got)
+	}
+	if got := MessageID(msg); got != "field-1" {
+		t.Fatalf("stored id = %q, want the primary id", got)
+	}
+
+	nestedOnly := &gmproto.Message{
+		AnotherMessageID: &gmproto.AnotherMessageID{
+			MessageID: "rpc-cursor",
+			AnotherID: "display-id",
+		},
+	}
+	if got := MessageReadCursorID(nestedOnly); got != "rpc-cursor" {
+		t.Fatalf("nested cursor = %q", got)
+	}
+	if got := MessageID(nestedOnly); got != "display-id" {
+		t.Fatalf("display id = %q, want field 24 field 2", got)
+	}
+
+	displayOnly := &gmproto.Message{
+		AnotherMessageID: &gmproto.AnotherMessageID{AnotherID: "display-id"},
+	}
+	if got := MessageReadCursorID(displayOnly); got != "" {
+		t.Fatalf("cursor without field 1 = %q, want empty", got)
+	}
+}
+
 func TestMessageIDPrefersRealIDOverPlaceholder(t *testing.T) {
 	msg := &gmproto.Message{
 		AnotherMessageID: &gmproto.AnotherMessageID{

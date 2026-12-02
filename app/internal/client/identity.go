@@ -54,6 +54,22 @@ func MessageID(msg *gmproto.Message) string {
 	return id
 }
 
+// MessageReadCursorID is the id Google's read and reply RPCs address.
+// The web client (build 20261130) calls this message.Vb: field 24's field 1
+// when that is set, otherwise message field 1. Field 24's field 2 and field
+// 28 replace the display id (MessageID) and are not this cursor. MESSAGE_READ
+// puts Vb in request field 3, and a reply puts Vb in the reply payload.
+func MessageReadCursorID(msg *gmproto.Message) string {
+	if msg == nil {
+		return ""
+	}
+	field1, _ := anotherIDFields(msg.GetAnotherMessageID())
+	if id := strings.TrimSpace(field1); id != "" {
+		return id
+	}
+	return strings.TrimSpace(msg.GetMessageID())
+}
+
 // MessageConversationID is the conversation id to store for msg.
 func MessageConversationID(msg *gmproto.Message) string {
 	id, _ := resolveMessageConversationID(msg)

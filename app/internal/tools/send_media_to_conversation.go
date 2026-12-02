@@ -164,12 +164,14 @@ func sendMediaToConversationHandler(a *app.App, v2Options ...*V2Dependencies) se
 			payload := app.BuildSendMediaPayload(conversationID, media, myParticipantID, simPayload)
 			resp, err := sendGoogleMediaMessage(a, payload)
 			if err != nil {
+				app.LogGoogleSendFailure(a.Logger, conversationID, nil, err)
 				if !a.HandleGoogleAuthExpiredError(err) {
 					a.RecordGoogleSendError(err)
 				}
 				return errorResult(fmt.Sprintf("failed to send media: %v", err)), nil
 			}
 			if resp.GetStatus() != gmproto.SendMessageResponse_SUCCESS {
+				app.LogGoogleSendFailure(a.Logger, conversationID, resp, nil)
 				a.RecordGoogleSendOutcomeWithPhone(false, a.GooglePhoneResponding())
 				return errorResult(app.GoogleSendRejectedMessage(resp.GetStatus().String(), a.GooglePhoneResponding())), nil
 			}
