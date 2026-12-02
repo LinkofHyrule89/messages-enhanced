@@ -72,6 +72,13 @@ func (f *fakeCar) PinConversation(id string, pinned bool) (any, error) {
 	return map[string]any{"conversation_id": id, "pinned": pinned, "scope": "local"}, nil
 }
 
+func (f *fakeCar) DeleteFailedMessage(id string) (any, error) {
+	if f.deleteErr != nil {
+		return nil, f.deleteErr
+	}
+	f.deleted = append(f.deleted, "failed:"+id)
+	return map[string]any{"message_id": id, "scope": "local", "deleted": true}, nil
+}
 func (f *fakeCar) DeleteMessage(id string) (any, error) {
 	if f.deleteErr != nil {
 		return nil, f.deleteErr
@@ -85,7 +92,9 @@ func (f *fakeCar) Contacts() (any, error) {
 func (f *fakeCar) BlockConversation(id string, block, report bool) (any, error) {
 	return map[string]any{"ok": true}, nil
 }
-func (f *fakeCar) MessageAction(id, action string) (any, error) { return map[string]any{"ok": true}, nil }
+func (f *fakeCar) MessageAction(id, action string) (any, error) {
+	return map[string]any{"ok": true}, nil
+}
 func (f *fakeCar) StartConversation(numbers []string, groupName string) (any, error) {
 	f.started = append(f.started, numbers)
 	f.groupName = groupName
@@ -153,7 +162,7 @@ func TestCarEndpointsRequireLogin(t *testing.T) {
 			t.Fatalf("%s without login: %d", p, rr.Code)
 		}
 	}
-	for _, p := range []string{"/api/app/messages/delete", "/api/app/conversations/start"} {
+	for _, p := range []string{"/api/app/messages/delete", "/api/app/messages/delete-failed", "/api/app/conversations/start"} {
 		rr := httptest.NewRecorder()
 		h.ServeHTTP(rr, httptest.NewRequest(http.MethodPost, "http://car.example"+p, strings.NewReader(`{"message_id":"m1","numbers":["1"]}`)))
 		if rr.Code < 300 {
@@ -420,5 +429,27 @@ func TestCarConversationRefreshEndpoint(t *testing.T) {
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusForbidden || len(car.refreshed) != 1 {
 		t.Fatalf("cross-origin refresh: %d", rr.Code)
+	}
+}
+
+func TestDeleteFailedEndpointIsAuthenticatedPost(t *testing.T) {
+	car := &fakeCar{}
+	h, _, _ := newTestServer(t, func(_ *Config, d *Deps) { d.Car = car })
+	c := login(t, h)
+	const path = "/api/app/messages/delete-failed"
+	if rr := authedReq(t, h, c, http.MethodGet, path, "", nil); rr.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("GET = %d", rr.Code)
+	}
+	rr := authedReq(t, h, c, http.MethodPost, path, "application/json", strings.NewReader(`{"message_id":"tm-1"}`))
+	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"scope":"local"`) || len(car.deleted) != 1 || car.deleted[0] != "failed:tm-1" {
+		t.Fatalf("delete-failed: %d %s %v", rr.Code, rr.Body.String(), car.deleted)
+	}
+	req := httptest.NewRequest(http.MethodPost, "http://car.example"+path, strings.NewReader(`{"message_id":"tm-2"}`))
+	req.Header.Set("Origin", "https://evil.example")
+	req.AddCookie(c)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden || len(car.deleted) != 1 {
+		t.Fatalf("cross-origin delete-failed: %d %v", rr.Code, car.deleted)
 	}
 }

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"time"
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 
@@ -96,6 +97,116 @@ func (a *App) CarDeleteMessage(messageID string) (*CarDeleteResult, error) {
 	a.emitMessagesChange(m.ConversationID)
 	a.emitConversationsChange()
 	return res, nil
+}
+
+// FailedDeleteResult is a local delete of an outgoing message that never
+// sent. Scope is always "local": the row is gone from this server even when
+// Google is asked as well. Google is "deleted", "error", or "skipped".
+type FailedDeleteResult struct {
+	MessageID      string `json:"message_id"`
+	ConversationID string `json:"conversation_id,omitempty"`
+	Scope          string `json:"scope"`
+	Google         string `json:"google,omitempty"`
+	Deleted        bool   `json:"deleted"`
+	AlreadyGone    bool   `json:"already_gone,omitempty"`
+}
+
+// DeleteFailedOutgoing removes one of my messages that failed to send, or a
+// sending placeholder that has been stuck for a few minutes. A real Google
+// message id is also sent to the phone, but a Google error or a missing
+// client does not keep the local row. Sent and received messages are refused
+// so they keep using CarDeleteMessage. Deleting a message that is already
+// gone succeeds.
+func (a *App) DeleteFailedOutgoing(messageID string) (*FailedDeleteResult, error) {
+	messageID = strings.TrimSpace(messageID)
+	if messageID == "" {
+		return nil, carErr(http.StatusBadRequest, "message_id is required")
+	}
+	m, err := a.Store.GetMessageByID(messageID)
+	if err != nil {
+		return nil, carErr(http.StatusInternalServerError, "load message: %v", err)
+	}
+	if m == nil {
+		convs, err := a.Store.ReleaseOutgoingSendKeysForMessage(messageID)
+		if err != nil {
+			return nil, carErr(http.StatusInternalServerError, "clear send key: %v", err)
+		}
+		a.emitMessageConversations(convs)
+		res := &FailedDeleteResult{MessageID: messageID, Scope: "local", Deleted: true, AlreadyGone: true}
+		if len(convs) == 1 {
+			res.ConversationID = convs[0]
+		}
+		return res, nil
+	}
+	if !db.FailedOutgoingDeletable(m, time.Now().UnixMilli()) {
+		return nil, carErr(http.StatusConflict, "only a failed outgoing message can be removed from this server without deleting it on your phone")
+	}
+	google := "skipped"
+	if realGoogleMessageID(m) {
+		google = a.bestEffortGoogleDelete(m.MessageID)
+	}
+	if err := a.Store.PurgeFailedOutgoing(m); err != nil {
+		return nil, carErr(http.StatusInternalServerError, "delete local copy: %v", err)
+	}
+	a.Logger.Info().Str("conv_id", m.ConversationID).Str("google", google).Msg("Failed outgoing message deleted locally")
+	a.emitMessagesChange(m.ConversationID)
+	a.emitConversationsChange()
+	return &FailedDeleteResult{
+		MessageID:      m.MessageID,
+		ConversationID: m.ConversationID,
+		Scope:          "local",
+		Google:         google,
+		Deleted:        true,
+	}, nil
+}
+
+// realGoogleMessageID is a Google Messages id the phone can be asked to
+// delete. Local send keys (tm-, tmp_, UUID, 32 hex) never reached Google
+// under that id.
+func realGoogleMessageID(m *db.Message) bool {
+	if m == nil || !isGooglePlatform(m.SourcePlatform) {
+		return false
+	}
+	id := strings.TrimSpace(m.MessageID)
+	if id == "" || db.IsOutgoingPlaceholderID(id) || db.IsOpaqueClientPlaceholderID(id) {
+		return false
+	}
+	return true
+}
+
+// bestEffortGoogleDelete asks the paired phone to delete messageID. The
+// local row is removed either way.
+func (a *App) bestEffortGoogleDelete(messageID string) string {
+	gm := a.getGMClient()
+	if gm == nil {
+		return "skipped"
+	}
+	resp, err := gm.DeleteMessage(messageID)
+	if err != nil {
+		a.HandleGoogleAuthExpiredError(err)
+		a.Logger.Warn().Err(err).Str("message_id", messageID).Msg("Google Messages did not delete failed outgoing message")
+		return "error"
+	}
+	if resp == nil || !resp.GetSuccess() {
+		a.Logger.Warn().Str("message_id", messageID).Msg("Google Messages refused to delete failed outgoing message")
+		return "error"
+	}
+	return "deleted"
+}
+
+func (a *App) emitMessageConversations(conversationIDs []string) {
+	seen := map[string]bool{}
+	for _, id := range conversationIDs {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		a.emitMessagesChange(id)
+	}
+	if len(seen) > 0 {
+		a.emitConversationsChange()
+	}
 }
 
 // ---------- contacts ----------

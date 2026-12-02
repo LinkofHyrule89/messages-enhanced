@@ -174,6 +174,10 @@ class MessagesRepository @Inject constructor(
     suspend fun deleteMessage(messageId: String): DeleteMessageResponse =
         runCatchingCancellable { api.deleteMessage(DeleteMessageRequest(messageId)) }.getOrElse { explain(it) }
 
+    /** Removes a failed outgoing message from this server. Google is best-effort. */
+    suspend fun deleteFailedMessage(messageId: String): DeleteMessageResponse =
+        runCatchingCancellable { api.deleteFailedMessage(DeleteMessageRequest(messageId)) }.getOrElse { explain(it) }
+
     private fun explain(error: Throwable): Nothing {
         if (error is CancellationException) throw error
         if (error is HttpException) {

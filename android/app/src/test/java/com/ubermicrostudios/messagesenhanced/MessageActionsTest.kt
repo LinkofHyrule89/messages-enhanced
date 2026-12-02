@@ -73,15 +73,58 @@ class MessageActionsTest {
 
     @Test
     fun menuSkipsLocalAndInFlightRows() {
-        assertFalse(MessageActions.canOpenMenu(message(id = "local-1"), selecting = false))
+        val now = 1_700_000_000_000L
+        assertFalse(MessageActions.canOpenMenu(message(id = "local-1", timestamp = now), selecting = false, nowMs = now))
         assertFalse(
             MessageActions.canOpenMenu(
-                message(id = "tm-1", status = "OUTGOING_SENDING"),
+                message(id = "tm-1", status = "OUTGOING_SENDING", timestamp = now),
                 selecting = false,
+                nowMs = now,
             ),
         )
-        assertFalse(MessageActions.canOpenMenu(message(), selecting = true))
-        assertTrue(MessageActions.canOpenMenu(message(), selecting = false))
+        assertFalse(MessageActions.canOpenMenu(message(timestamp = now), selecting = true, nowMs = now))
+        assertTrue(MessageActions.canOpenMenu(message(timestamp = now), selecting = false, nowMs = now))
+    }
+
+    @Test
+    fun failedOutgoingCanBeDeletedLocally() {
+        val now = 1_800_000_000_000L
+        val stale = now - MessageActions.PLACEHOLDER_WINDOW_MS - 1
+        val failed = message(id = "local-abc", status = "OUTGOING_FAILED_GENERIC", timestamp = now)
+        assertTrue(MessageActions.canDeleteFailed(failed, now))
+        assertEquals("abc", MessageActions.failedDeleteId(failed))
+        assertTrue(MessageActions.canOpenMenu(failed, selecting = false, nowMs = now))
+        assertEquals(listOf(failed), MessageActions.deletable(listOf(failed), now))
+
+        val stuck = message(id = "tm-old", status = "OUTGOING_SENDING", timestamp = stale)
+        assertTrue(MessageActions.canDeleteFailed(stuck, now))
+        assertTrue(MessageActions.canOpenMenu(stuck, selecting = false, nowMs = now))
+
+        val fresh = message(id = "tm-new", status = "OUTGOING_SENDING", timestamp = now)
+        assertFalse(MessageActions.canDeleteFailed(fresh, now))
+        assertFalse(MessageActions.canOpenMenu(fresh, selecting = false, nowMs = now))
+        assertTrue(MessageActions.deletable(listOf(fresh), now).isEmpty())
+
+        val sent = message(id = "g-1", status = "OUTGOING_COMPLETE", timestamp = stale)
+        assertFalse(MessageActions.canDeleteFailed(sent, now))
+        val uuid = "11111111-1111-4111-8111-111111111111"
+        val stuckUuid = message(id = uuid, status = "OUTGOING_YET_TO_SEND", timestamp = 0)
+        assertTrue(MessageActions.canDeleteFailed(stuckUuid, now))
+        val named = message(id = uuid, status = "OUTGOING_SENDING", senderName = "Me", timestamp = stale)
+        assertFalse(MessageActions.canDeleteFailed(named, now))
+        val localStuck = message(id = "local-$uuid", status = "OUTGOING_SENDING", senderName = "You", timestamp = stale)
+        assertTrue(MessageActions.canDeleteFailed(localStuck, now))
+        assertEquals(uuid, MessageActions.failedDeleteId(localStuck))
+        val localFresh = message(id = "local-$uuid", status = "OUTGOING_SENDING", senderName = "You", timestamp = now)
+        assertFalse(MessageActions.canDeleteFailed(localFresh, now))
+
+        val prompt = MessageActions.deletePrompt(1, "sms", failedOnly = true)
+        assertEquals("Delete this unsent message?", prompt.title)
+        assertTrue(prompt.body.contains("this server"))
+        assertEquals(
+            "Delete 2 unsent messages?",
+            MessageActions.deletePrompt(2, "sms", failedOnly = true).title,
+        )
     }
 
     @Test

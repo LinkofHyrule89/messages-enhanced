@@ -59,6 +59,7 @@ import com.ubermicrostudios.messagesenhanced.util.ConversationEncryption
 import com.ubermicrostudios.messagesenhanced.util.Encryption
 import com.ubermicrostudios.messagesenhanced.util.Formatters
 import com.ubermicrostudios.messagesenhanced.util.LinkUrls
+import com.ubermicrostudios.messagesenhanced.util.MessageActions
 import com.ubermicrostudios.messagesenhanced.util.MessageRuns
 import com.ubermicrostudios.messagesenhanced.util.MessageStatus
 import com.ubermicrostudios.messagesenhanced.util.Participants
@@ -354,6 +355,17 @@ class MessageAdapter(
         } else {
             time.setOnClickListener(null)
             time.isClickable = false
+        }
+        val failDelete = root.findViewById<TextView>(R.id.failed_delete)
+        if (failDelete != null) {
+            val showDelete = fromMe && !selecting && MessageActions.canDeleteFailed(item)
+            failDelete.isVisible = showDelete
+            if (showDelete) {
+                failDelete.setOnClickListener { if (!selecting) onMessageAction(item, "delete-failed") }
+            } else {
+                failDelete.setOnClickListener(null)
+                failDelete.isClickable = false
+            }
         }
 
         // Emoji-only messages: animated Noto emoji (single) or large text (2-3), no bubble.

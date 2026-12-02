@@ -144,6 +144,9 @@ interface MessagesApi {
     @POST("/api/app/messages/delete")
     suspend fun deleteMessage(@Body body: DeleteMessageRequest): DeleteMessageResponse
 
+    @POST("/api/app/messages/delete-failed")
+    suspend fun deleteFailedMessage(@Body body: DeleteMessageRequest): DeleteMessageResponse
+
     @POST("/api/app/conversations/read")
     suspend fun markRead(@Body body: ReadRequest): Response<ResponseBody>
 

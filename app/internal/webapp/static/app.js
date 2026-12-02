@@ -2153,6 +2153,32 @@
     if (/^(tm-|tmp_)/.test(id)) return true;
     return isOpaqueSendID(id) && !String(m.SenderName || "").trim() && !String(m.SenderNumber || "").trim();
   }
+  // A send that never left this server: OUTGOING_FAILED*, or a "Sending…"
+  // placeholder stuck longer than the echo window. Those can be deleted
+  // locally even when Google never saw them.
+  function isOutgoingFailedStatus(status) {
+    var s = String(status || "").toUpperCase().trim();
+    return s.indexOf("OUTGOING_FAILED") === 0 || s === "FAILED";
+  }
+  function isStaleSendingPlaceholder(m) {
+    if (!isSendPlaceholder(m)) return false;
+    var ts = Number(m.TimestampMS) || 0;
+    return ts <= 0 || Date.now() - ts >= PLACEHOLDER_WINDOW_MS;
+  }
+  function canDeleteFailed(m) {
+    return !!(m && m.IsFromMe && (isOutgoingFailedStatus(m.Status) || isStaleSendingPlaceholder(m)));
+  }
+  function menuBlocked(m) {
+    return (isSendPlaceholder(m) || m.local) && !canDeleteFailed(m);
+  }
+  function failedDeleteButton(m) {
+    var b = el("button", "msg-delete-failed", "Delete");
+    b.type = "button";
+    b.title = "Delete this unsent message";
+    b.setAttribute("aria-label", "Delete unsent message");
+    b.addEventListener("click", function (ev) { ev.preventDefault(); ev.stopPropagation(); showConfirm(m); });
+    return b;
+  }
   function mimeMajor(t) {
     t = String(t || "").toLowerCase().split(";")[0].trim();
     return !t || t === "application/octet-stream" ? "" : t.split("/")[0];
@@ -2329,8 +2355,9 @@
         state.menuFor.btn = mb;
       }
       if (!state.folder) bindLongPress(bubble, m, mb);
-      // Sent messages get the ⋮ menu too (left of the bubble).
-      if (m.IsFromMe && !isSendPlaceholder(m) && !m.local) row.appendChild(mb);
+      // Sent messages get the ⋮ menu too (left of the bubble). A failed or
+      // stuck send does as well, so it can be deleted from this server.
+      if (m.IsFromMe && !menuBlocked(m)) row.appendChild(mb);
       row.appendChild(bubble);
       if (!m.IsFromMe) {
         var rb = el("button", "reply-btn");
@@ -2350,15 +2377,23 @@
       if (state.detailFor === m.MessageID && isDesk()) box.appendChild(msgDetail(m, c, groupChat));
       var ls = localStatus(m);
       if (m.local && !/FAIL/.test(m.Status)) state.mineSending = true;
+      var failDel = !state.selecting && canDeleteFailed(m) ? failedDeleteButton(m) : null;
       if (ls) {
         var lsn = el(ls.retry ? "button" : "div", "msg-status" + (ls.cls ? " " + ls.cls : ""), ls.text);
         if (ls.retry) { lsn.type = "button"; lsn.title = m.error || "Tap to send again"; lsn.addEventListener("click", function () { retrySend(m); }); }
-        box.appendChild(lsn);
+        if (failDel) {
+          var failRow = el("div", "msg-fail-actions");
+          failRow.appendChild(lsn);
+          failRow.appendChild(failDel);
+          box.appendChild(failRow);
+        } else box.appendChild(lsn);
       } else if (idx === lastMine) {
         if (isSendPlaceholder(m) || /SENDING|YET_TO_SEND|VALIDATING|PROCESSING|AWAITING_RETRY/.test(String(m.Status || "").toUpperCase())) state.mineSending = true;
         var sn = statusNode(m, c, groupChat);
+        if (sn && failDel) sn.appendChild(failDel);
         if (sn) box.appendChild(sn);
-      }
+        else if (failDel) box.appendChild(failDel);
+      } else if (failDel) box.appendChild(failDel);
     });
     if (menuOpenFor && !menuStillThere) closeMsgMenu();
     renderTypingRow(false);
@@ -3282,7 +3317,7 @@
     var timer = null, x0 = 0, y0 = 0, fired = false;
     var cancel = function () { clearTimeout(timer); timer = null; bubble.classList.remove("longpress"); };
     bubble.addEventListener("pointerdown", function (e) {
-      if (e.pointerType === "mouse" || isSendPlaceholder(m) || m.local || state.selecting) return;
+      if (e.pointerType === "mouse" || menuBlocked(m) || state.selecting) return;
       fired = false; x0 = e.clientX; y0 = e.clientY;
       bubble.classList.add("longpress");
       timer = setTimeout(function () {
@@ -3299,7 +3334,7 @@
     bubble.addEventListener("click", function (e) { if (fired) { fired = false; e.preventDefault(); e.stopPropagation(); } }, true);
     // A plain tap (non-car) shows the message's status and time in words.
     bubble.addEventListener("click", function (e) {
-      if (!isDesk() || state.selecting || e.defaultPrevented || m.local || isSendPlaceholder(m)) return;
+      if (!isDesk() || state.selecting || e.defaultPrevented || menuBlocked(m)) return;
       if (e.target.closest("a, button, img, video, audio, input, .reply-quote, .reactions")) return;
       if (window.getSelection && String(window.getSelection()).length) return;
       var row = bubble.closest(".msg-row");
@@ -3309,7 +3344,7 @@
       // Android fires contextmenu after our long-press timer already opened
       // the menu: swallow it instead of reopening / toggling.
       if (fired || (sheetOpen() && Date.now() - (state.sheetOpenedAt || 0) < 1500)) { e.preventDefault(); return; }
-      if (isSendPlaceholder(m) || m.local || state.selecting) return;
+      if (menuBlocked(m) || state.selecting) return;
       if (window.getSelection && String(window.getSelection()).length) return; // let text copy work
       e.preventDefault();
       cancel();
@@ -3793,7 +3828,7 @@
     });
     $("selForward").addEventListener("click", function () { var l = selectedMsgs(); stopSelect(); openForward(l); });
     $("selDelete").addEventListener("click", function () {
-      var l = selectedMsgs().filter(function (m) { return !m.local && !isSendPlaceholder(m); });
+      var l = selectedMsgs().filter(function (m) { return canDeleteFailed(m) || (!m.local && !isSendPlaceholder(m)); });
       if (l.length) showConfirm(l);
     });
     // In select mode a tap toggles the message instead of its normal action.
@@ -5863,14 +5898,20 @@
   }
   function showConfirm(m) {
     state.confirmFor = m;
-    var many = Array.isArray(m) && m.length > 1;
-    if (Array.isArray(m)) m = m[0];
-    $("confirmTitle").textContent = many ? "Delete " + state.confirmFor.length + " messages?" : "Delete this message?";
-    var c = state.convs.find(function (x) { return x.ConversationID === (m.ConversationID || state.current); }) || {};
-    var google = sourcePlatformOf(c) === "sms";
-    $("confirmDesc").textContent = google
-      ? "It's removed from your phone and Messages on the web. The other person still has it."
-      : "It's removed from this server only. The other person still has it.";
+    var list = Array.isArray(m) ? m : [m];
+    var many = list.length > 1;
+    var first = list[0];
+    var failedOnly = list.length > 0 && list.every(function (x) { return canDeleteFailed(x); });
+    $("confirmTitle").textContent = many ? "Delete " + list.length + " messages?" : (failedOnly ? "Delete this unsent message?" : "Delete this message?");
+    if (failedOnly) {
+      $("confirmDesc").textContent = "It didn't send. It's removed from this server. If your phone has a copy, we'll ask Google to delete that too.";
+    } else {
+      var c = state.convs.find(function (x) { return x.ConversationID === (first.ConversationID || state.current); }) || {};
+      var google = sourcePlatformOf(c) === "sms";
+      $("confirmDesc").textContent = google
+        ? "It's removed from your phone and Messages on the web. The other person still has it."
+        : "It's removed from this server only. The other person still has it.";
+    }
     $("confirmView").hidden = false;
     $("confirmCancel").focus();
   }
@@ -5888,8 +5929,11 @@
     var list = Array.isArray(m) ? m : [m], res = null, chain = Promise.resolve();
     list.forEach(function (x) {
       chain = chain.then(function () {
-        return postJSON("/api/app/messages/delete", { message_id: x.MessageID }).then(function (r) {
+        var path = canDeleteFailed(x) ? "/api/app/messages/delete-failed" : "/api/app/messages/delete";
+        return postJSON(path, { message_id: x.MessageID }).then(function (r) {
           res = r;
+          if (x.local) dropLocal(x);
+          state.dismissed[x.MessageID] = 1;
           var rows = $("messages").querySelectorAll(".msg-row");
           for (var i = 0; i < rows.length; i++) if (rows[i].dataset.id === String(x.MessageID)) rows[i].remove();
         });

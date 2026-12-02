@@ -1,5 +1,9 @@
 # Changelog
 
+## android-v0.8.6
+
+- Android: a message you sent that failed, or a send stuck on "Sending" for a few minutes, can be deleted from the chat after a confirmation. The copy is removed from this server even when Google never received it. versionCode 48.
+
 ## android-v0.8.5
 
 - Android: the group-chat @mention list sizes to the matching names and scrolls after five, instead of staying a tall empty panel. A tap inserts the name that was tapped, replacing the partial @. versionCode 47.
@@ -22,6 +26,7 @@
 
 ## Unreleased (web)
 
+- Web: a message you sent that failed, or a send stuck on "Sending" for a few minutes, has a Delete action in the message menu and next to the failed status. Confirming removes it from this server even when Google never received it. Messages that did send still use the usual delete.
 - Web: a photo or GIF with no caption draws without the chat bubble. The picture is full and uncropped, sized within the same width and height limits, with the bubble's corner radius on the image. Group names and avatars, the time, reactions, reply and long-press, and tap-to-open stay. The unloaded box still reserves its space. A caption, or more than one image, still uses the bubble. Stickers are unchanged. Car Mode uses the same rule.
 - Web: pinned rows in the conversation list keep pin icons in one column; the time area uses a fixed width so labels like "12:00 AM", "Yesterday", and "Fri" no longer shift the pin.
 - Web: photo messages match the Android bubble: the photo is flush to the top, left and right edges, the bubble is the photo's width (capped like Android), captions wrap underneath, and tall photos are capped and cropped instead of letterboxed. Car Mode is unchanged.

@@ -612,7 +612,8 @@ class ImageViewerActivity : SessionActivity() {
     private fun confirmDelete() {
         val message = currentMessage() ?: return
         if (MessageActions.deletable(listOf(message)).isEmpty()) return
-        val prompt = MessageActions.deletePrompt(1, message.sourcePlatform.ifBlank { model.bundle?.sourcePlatform.orEmpty() })
+        val platform = message.sourcePlatform.ifBlank { model.bundle?.sourcePlatform.orEmpty() }
+        val prompt = MessageActions.deletePrompt(1, platform, MessageActions.canDeleteFailed(message))
         val dialog = AlertDialog.Builder(this)
             .setTitle(prompt.title)
             .setMessage(prompt.body)
@@ -634,7 +635,13 @@ class ImageViewerActivity : SessionActivity() {
             else -> null
         }
         lifecycleScope.launch {
-            runCatchingCancellable { messagesRepo.deleteMessage(message.messageId) }
+            runCatchingCancellable {
+                if (MessageActions.canDeleteFailed(message)) {
+                    messagesRepo.deleteFailedMessage(MessageActions.failedDeleteId(message))
+                } else {
+                    messagesRepo.deleteMessage(message.messageId)
+                }
+            }
                 .onSuccess { response ->
                     messages = messages.filter { it.messageId != message.messageId }
                     model.messages = messages

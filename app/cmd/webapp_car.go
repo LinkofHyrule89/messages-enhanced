@@ -10,7 +10,10 @@ import (
 type webCarBackend struct{ a *app.App }
 
 func (b webCarBackend) DeleteMessage(id string) (any, error) { return b.a.CarDeleteMessage(id) }
-func (b webCarBackend) Contacts() (any, error)               { return b.a.CarContacts() }
+func (b webCarBackend) DeleteFailedMessage(id string) (any, error) {
+	return b.a.DeleteFailedOutgoing(id)
+}
+func (b webCarBackend) Contacts() (any, error) { return b.a.CarContacts() }
 func (b webCarBackend) StartConversation(numbers []string, groupName string) (any, error) {
 	return b.a.CarStartConversation(numbers, groupName)
 }
