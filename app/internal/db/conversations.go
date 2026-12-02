@@ -53,6 +53,9 @@ func parseNotificationMode(mode string) (string, error) {
 }
 
 func (s *Store) UpsertConversation(c *Conversation) error {
+	if c == nil || blankID(c.ConversationID) {
+		return ErrEmptyIdentity
+	}
 	if c.SourcePlatform == "" {
 		c.SourcePlatform = "sms"
 	}

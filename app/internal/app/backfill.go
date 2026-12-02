@@ -59,14 +59,14 @@ func (a *App) Backfill() error {
 	}
 	defer a.endBackfill()
 
-	cli := a.GetClient()
-	if cli == nil {
+	gm, clientToken := a.currentBackfillClient()
+	if gm == nil {
 		return fmt.Errorf("client not connected")
 	}
 
 	a.Logger.Info().Msg("Starting backfill of conversations and messages")
 
-	resp, err := cli.GM.ListConversations(100, gmproto.ListConversationsRequest_INBOX)
+	resp, err := gm.ListConversationsWithCursor(100, gmproto.ListConversationsRequest_INBOX, nil)
 	if err != nil {
 		a.HandleGoogleAuthExpiredError(err)
 		return fmt.Errorf("list conversations: %w", err)
@@ -76,17 +76,42 @@ func (a *App) Backfill() error {
 	a.Logger.Info().Int("count", len(convos)).Msg("Fetched conversations")
 
 	for _, conv := range convos {
+		convID := client.ConversationID(conv)
+		var prevTS int64
+		if convID != "" {
+			if existing, err := a.Store.GetConversation(convID); err == nil && existing != nil {
+				prevTS = existing.LastMessageTS
+			}
+		}
+		googleTS := client.ConversationRecencyMS(conv)
 		if err := a.storeConversation(conv); err != nil {
-			a.Logger.Error().Err(err).Str("conv_id", conv.GetConversationID()).Msg("Failed to store conversation")
+			a.Logger.Error().Err(err).Str("conv_id", convID).Msg("Failed to store conversation")
+			continue
+		}
+		if convID == "" {
+			continue
+		}
+		// Google's preview time moved past the local copy (the Dec 2026 id
+		// change left field 5 frozen). Page until the stored messages, the
+		// same limit as recent reconcile: 30 per page, 4 pages.
+		if googleTS > prevTS {
+			a.Logger.Info().
+				Str("conv_id", convID).
+				Int64("google_ms", googleTS).
+				Int64("local_ms", prevTS).
+				Msg("Backfill refetching messages newer than the local copy")
+			if _, aborted := a.reconcileRecentConversationMessages(gm, convID, clientToken); aborted {
+				return fmt.Errorf("fetch messages %s: client disconnected", convID)
+			}
 			continue
 		}
 
-		msgResp, err := cli.GM.FetchMessages(conv.GetConversationID(), 20, nil)
+		msgResp, err := gm.FetchMessages(convID, 20, nil)
 		if err != nil {
 			if a.HandleGoogleAuthExpiredError(err) {
-				return fmt.Errorf("fetch messages %s: %w", conv.GetConversationID(), err)
+				return fmt.Errorf("fetch messages %s: %w", convID, err)
 			}
-			a.Logger.Warn().Err(err).Str("conv_id", conv.GetConversationID()).Msg("Failed to fetch messages")
+			a.Logger.Warn().Err(err).Str("conv_id", convID).Msg("Failed to fetch messages")
 			continue
 		}
 
@@ -225,7 +250,11 @@ func (a *App) paginateFolder(gm GMClient, folder gmproto.ListConversationsReques
 		batchFound := 0
 		batchErrors := 0
 		for _, conv := range convos {
-			convID := conv.GetConversationID()
+			convID := client.ConversationID(conv)
+			if convID == "" {
+				client.LogSkippedConversation(a.Logger, conv)
+				continue
+			}
 			if seen[convID] {
 				continue
 			}
@@ -372,7 +401,11 @@ func (a *App) discoverFromContacts(gm GMClient, seen map[string]bool, clientToke
 			continue
 		}
 
-		convID := conv.GetConversationID()
+		convID := client.ConversationID(conv)
+		if convID == "" {
+			client.LogSkippedConversation(a.Logger, conv)
+			continue
+		}
 		if seen[convID] {
 			continue
 		}
@@ -423,14 +456,15 @@ func (a *App) BackfillConversationByPhone(phone string) error {
 		return fmt.Errorf("store conversation: %w", err)
 	}
 
-	n := a.deepBackfillConversation(gm, conv.GetConversationID())
+	convID := client.ConversationID(conv)
+	n := a.deepBackfillConversation(gm, convID)
 	a.Logger.Info().
 		Str("phone", phone).
-		Str("conv_id", conv.GetConversationID()).
+		Str("conv_id", convID).
 		Int("messages", n).
 		Msg("Phone backfill complete")
 	a.emitConversationsChange()
-	a.emitMessagesChange(conv.GetConversationID())
+	a.emitMessagesChange(convID)
 
 	return nil
 }
@@ -472,15 +506,29 @@ func (a *App) reconcileRecentConversations(reason string) {
 			return
 		}
 
+		convID := client.ConversationID(conv)
+		if convID == "" {
+			client.LogSkippedConversation(a.Logger, conv)
+			continue
+		}
+		if local, err := a.Store.GetConversation(convID); err == nil && local != nil {
+			if googleTS := client.ConversationRecencyMS(conv); googleTS > local.LastMessageTS {
+				a.Logger.Info().
+					Str("conv_id", convID).
+					Int64("google_ms", googleTS).
+					Int64("local_ms", local.LastMessageTS).
+					Msg("Recent reconcile refetching messages newer than the local copy")
+			}
+		}
 		if err := a.storeConversation(conv); err != nil {
-			a.Logger.Warn().Err(err).Str("conv_id", conv.GetConversationID()).Msg("Recent reconcile: store conversation failed")
+			a.Logger.Warn().Err(err).Str("conv_id", convID).Msg("Recent reconcile: store conversation failed")
 		} else {
 			changed = true
 		}
 
-		storedMessages, aborted := a.reconcileRecentConversationMessages(gm, conv.GetConversationID(), clientToken)
+		storedMessages, aborted := a.reconcileRecentConversationMessages(gm, convID, clientToken)
 		if aborted {
-			a.Logger.Warn().Str("reason", reason).Str("conv_id", conv.GetConversationID()).Msg("Recent reconcile aborted while fetching messages")
+			a.Logger.Warn().Str("reason", reason).Str("conv_id", convID).Msg("Recent reconcile aborted while fetching messages")
 			return
 		}
 		if storedMessages {
@@ -593,7 +641,7 @@ func (a *App) refreshPendingMediaMessageAttempt(convID, messageID string) (bool,
 		}
 
 		for _, msg := range msgs {
-			if strings.TrimSpace(msg.GetMessageID()) != messageID {
+			if strings.TrimSpace(client.MessageID(msg)) != messageID {
 				continue
 			}
 			a.storeMessage(msg)
@@ -635,7 +683,7 @@ func reconcileBatchReachedLocalBoundary(msgs []*gmproto.Message, localLatestTS i
 		if ts < oldestTS {
 			oldestTS = ts
 		}
-		if localLatestID != "" && msg.GetMessageID() == localLatestID {
+		if localLatestID != "" && client.MessageID(msg) == localLatestID {
 			return true
 		}
 	}
@@ -656,8 +704,17 @@ func (a *App) storeConversation(conv *gmproto.Conversation) error {
 // members, pin, archive/spam state; deleted -> removed) and returns the
 // photos to fetch (group icon first).
 func (a *App) storeConversationSnapshot(conv *gmproto.Conversation, includeSelf bool) ([]db.ContactAvatarCandidate, error) {
+	convID := client.ConversationID(conv)
 	if client.GoogleConversationDeleted(conv) {
-		return nil, a.Store.DeleteConversation(conv.GetConversationID())
+		if convID == "" {
+			client.LogSkippedConversation(a.Logger, conv)
+			return nil, nil
+		}
+		return nil, a.Store.DeleteConversation(convID)
+	}
+	if convID == "" {
+		client.LogSkippedConversation(a.Logger, conv)
+		return nil, db.ErrEmptyIdentity
 	}
 	participantsJSON, avatarCandidates := client.ParticipantsSnapshot(conv, "backfill", includeSelf)
 
@@ -673,11 +730,11 @@ func (a *App) storeConversationSnapshot(conv *gmproto.Conversation, includeSelf 
 	pinned := conv.GetPinned()
 
 	if err := a.Store.ApplyConversationSnapshot(&db.Conversation{
-		ConversationID: conv.GetConversationID(),
+		ConversationID: convID,
 		Name:           conv.GetName(),
 		IsGroup:        conv.GetIsGroupChat(),
 		Participants:   participantsJSON,
-		LastMessageTS:  conv.GetLastMessageTimestamp() / 1000,
+		LastMessageTS:  client.ConversationRecencyMS(conv),
 		UnreadCount:    unread,
 		// Pinned on the phone (read-only flag).
 		GooglePinnedSnapshot: &pinned,
@@ -689,12 +746,22 @@ func (a *App) storeConversationSnapshot(conv *gmproto.Conversation, includeSelf 
 }
 
 func (a *App) storeMessage(msg *gmproto.Message) {
+	if msg == nil {
+		return
+	}
+	messageID := client.MessageID(msg)
+	conversationID := client.MessageConversationID(msg)
+	client.LogGoogleIDDebug(a.Logger, msg)
+	if messageID == "" || conversationID == "" {
+		client.LogSkippedMessage(a.Logger, msg)
+		return
+	}
 	client.RecordMessageEncryption(a.Store, msg)
 	client.RecordMessageStatusText(a.Store, msg)
 	if msg.GetMessageStatus().GetStatus() == gmproto.MessageStatusType_MESSAGE_DELETED {
 		// Deleted in Google Messages: never re-store it, but an incoming
 		// message we already have becomes a "This message was deleted" placeholder.
-		if old, err := a.Store.GetMessageByID(msg.GetMessageID()); err == nil && old != nil && !old.IsFromMe && old.Status != db.StatusMessageDeleted {
+		if old, err := a.Store.GetMessageByID(messageID); err == nil && old != nil && !old.IsFromMe && old.Status != db.StatusMessageDeleted {
 			_ = a.Store.MarkMessageDeletedForEveryone(old.MessageID)
 		}
 		return
@@ -708,8 +775,8 @@ func (a *App) storeMessage(msg *gmproto.Message) {
 	}
 
 	dbMsg := &db.Message{
-		MessageID:      msg.GetMessageID(),
-		ConversationID: msg.GetConversationID(),
+		MessageID:      messageID,
+		ConversationID: conversationID,
 		SenderName:     senderName,
 		SenderNumber:   senderNumber,
 		Body:           body,
@@ -750,6 +817,9 @@ func (a *App) storeMessage(msg *gmproto.Message) {
 	if err := a.Store.UpsertMessage(dbMsg); err != nil {
 		a.Logger.Error().Err(err).Str("msg_id", dbMsg.MessageID).Msg("Failed to store backfill message")
 		return
+	}
+	if err := a.Store.AdvanceConversationRecency(dbMsg); err != nil {
+		a.Logger.Warn().Err(err).Str("conv_id", dbMsg.ConversationID).Msg("Failed to update conversation timestamp from backfill message")
 	}
 	// Own messages fetched here (recent reconcile, backfill, pending-media
 	// refresh) replace the send placeholder too, just like live echoes in

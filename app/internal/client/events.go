@@ -150,13 +150,25 @@ func (h *EventHandler) handleClientReady(evt *events.ClientReady) {
 
 func (h *EventHandler) handleMessage(evt *libgm.WrappedMessage) {
 	msg := evt.Message
+	messageID := MessageID(msg)
+	conversationID := MessageConversationID(msg)
+	LogGoogleIDDebug(h.Logger, msg)
+	if messageID == "" || conversationID == "" {
+		LogSkippedMessage(h.Logger, msg)
+		// The conversation is known but the message id is not. A targeted
+		// refetch can still land the message under the id Google lists.
+		if conversationID != "" && h.OnRealtimeGapRecovered != nil {
+			h.OnRealtimeGapRecovered("unresolved_message_id")
+		}
+		return
+	}
 	RecordMessageEncryption(h.Store, msg)
 	RecordMessageStatusText(h.Store, msg)
 	// A message deleted on the phone (or through DeleteMessage) comes back as
 	// an update with status MESSAGE_DELETED: drop the local row instead of
 	// re-storing it.
 	if msg.GetMessageStatus().GetStatus() == gmproto.MessageStatusType_MESSAGE_DELETED {
-		if existing, err := h.Store.GetMessageByID(msg.GetMessageID()); err == nil && existing != nil && !existing.IsFromMe {
+		if existing, err := h.Store.GetMessageByID(messageID); err == nil && existing != nil && !existing.IsFromMe {
 			// Incoming message the sender deleted for everyone: keep a
 			// "This message was deleted" placeholder instead of vanishing.
 			h.Logger.Info().Str("conv_id", existing.ConversationID).Str("msg_id", existing.MessageID).Msg("Incoming message deleted for everyone")
@@ -197,8 +209,8 @@ func (h *EventHandler) handleMessage(evt *libgm.WrappedMessage) {
 	}
 
 	dbMsg := &db.Message{
-		MessageID:      msg.GetMessageID(),
-		ConversationID: msg.GetConversationID(),
+		MessageID:      messageID,
+		ConversationID: conversationID,
 		SenderName:     senderName,
 		SenderNumber:   senderNumber,
 		Body:           body,
@@ -326,13 +338,22 @@ func (h *EventHandler) handleConversation(conv *gmproto.Conversation) {
 }
 
 func (h *EventHandler) storeConversation(conv *gmproto.Conversation) bool {
+	convID := ConversationID(conv)
 	if GoogleConversationDeleted(conv) {
 		// Deleted on the phone / from the car page: drop the local copy
 		// instead of re-creating it from this update.
-		if err := h.Store.DeleteConversation(conv.GetConversationID()); err != nil {
-			h.Logger.Warn().Err(err).Str("conv_id", conv.GetConversationID()).Msg("Failed to delete conversation removed in Google Messages")
+		if convID == "" {
+			LogSkippedConversation(h.Logger, conv)
+			return false
+		}
+		if err := h.Store.DeleteConversation(convID); err != nil {
+			h.Logger.Warn().Err(err).Str("conv_id", convID).Msg("Failed to delete conversation removed in Google Messages")
 		}
 		return true
+	}
+	if convID == "" {
+		LogSkippedConversation(h.Logger, conv)
+		return false
 	}
 	participantsJSON, avatarCandidates := ParticipantsSnapshot(conv, "live", false)
 
@@ -348,11 +369,11 @@ func (h *EventHandler) storeConversation(conv *gmproto.Conversation) bool {
 	pinned := conv.GetPinned()
 
 	dbConv := &db.Conversation{
-		ConversationID: conv.GetConversationID(),
+		ConversationID: convID,
 		Name:           conv.GetName(),
 		IsGroup:        conv.GetIsGroupChat(),
 		Participants:   participantsJSON,
-		LastMessageTS:  conv.GetLastMessageTimestamp() / 1000, // microseconds to milliseconds
+		LastMessageTS:  ConversationRecencyMS(conv),
 		UnreadCount:    unread,
 		// Pinned on the phone (read-only; pin/unpin there is sent as a
 		// conversation update, which lands here).

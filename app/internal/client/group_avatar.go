@@ -20,7 +20,7 @@ func GroupAvatarCandidate(conv *gmproto.Conversation, source string) (db.Contact
 	if conv == nil || !conv.GetIsGroupChat() {
 		return db.ContactAvatarCandidate{}, false
 	}
-	participantID := db.GroupAvatarParticipantID(conv.GetConversationID())
+	participantID := db.GroupAvatarParticipantID(ConversationID(conv))
 	if participantID == "" {
 		return db.ContactAvatarCandidate{}, false
 	}
@@ -46,7 +46,7 @@ func LogGroupAvatarPresence(logger zerolog.Logger, conv *gmproto.Conversation) {
 	if conv == nil || !conv.GetIsGroupChat() {
 		return
 	}
-	convID := strings.TrimSpace(conv.GetConversationID())
+	convID := ConversationID(conv)
 	if convID == "" {
 		return
 	}

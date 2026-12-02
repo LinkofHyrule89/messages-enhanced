@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/maxghenis/openmessage/internal/client"
 )
 
 // Per-conversation refresh ("Refresh" in a conversation's ⋮ menu): re-reads
@@ -122,7 +124,7 @@ func (a *App) RefreshConversation(conversationID string) (res *ConversationRefre
 		log.Warn().Err(err).Msg("Conversation refresh: get conversation failed")
 		return nil, 0, carErr(http.StatusBadGateway, "couldn't reach Google Messages, try again")
 	}
-	if conv == nil || conv.GetConversationID() == "" {
+	if conv == nil || client.ConversationID(conv) == "" {
 		return nil, 0, carErr(http.StatusBadGateway, "Google Messages returned no conversation")
 	}
 	cands, err := a.storeConversationSnapshot(conv, false)
@@ -157,7 +159,7 @@ func (a *App) RefreshConversation(conversationID string) (res *ConversationRefre
 		log.Warn().Err(err).Msg("Conversation refresh: fetch messages failed")
 	} else {
 		for _, m := range msgResp.GetMessages() {
-			if m.GetConversationID() != "" && m.GetConversationID() != conversationID {
+			if got := client.MessageConversationID(m); got != "" && got != conversationID {
 				continue
 			}
 			a.storeMessage(m)

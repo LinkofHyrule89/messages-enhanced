@@ -366,16 +366,17 @@ func (a *App) CarStartConversation(numbers []string, groupName string) (*CarStar
 		return nil, carErr(http.StatusBadGateway, "Google Messages couldn't open the conversation: %v", err)
 	}
 	conv := resp.GetConversation()
-	if conv == nil || conv.GetConversationID() == "" {
+	convID := client.ConversationID(conv)
+	if conv == nil || convID == "" {
 		return nil, carErr(http.StatusBadGateway, "Google Messages returned no conversation (status %s)", resp.GetStatus())
 	}
 	if err := a.storeConversation(conv); err != nil {
 		return nil, carErr(http.StatusInternalServerError, "store conversation: %v", err)
 	}
 	a.emitConversationsChange()
-	a.Logger.Info().Str("conv_id", conv.GetConversationID()).Int("recipients", len(clean)).Msg("Car page: opened conversation via GetOrCreateConversation")
+	a.Logger.Info().Str("conv_id", convID).Int("recipients", len(clean)).Msg("Car page: opened conversation via GetOrCreateConversation")
 	return &CarStartResult{
-		ConversationID: conv.GetConversationID(),
+		ConversationID: convID,
 		Name:           carConversationName(conv),
 		IsGroup:        conv.GetIsGroupChat() || len(clean) > 1,
 	}, nil
@@ -468,11 +469,11 @@ func carConversationSnapshot(conv *gmproto.Conversation) *db.Conversation {
 		unread = 1
 	}
 	return &db.Conversation{
-		ConversationID:     conv.GetConversationID(),
+		ConversationID:     client.ConversationID(conv),
 		Name:               carConversationName(conv),
 		IsGroup:            conv.GetIsGroupChat(),
 		Participants:       participants,
-		LastMessageTS:      conv.GetLastMessageTimestamp() / 1000,
+		LastMessageTS:      client.ConversationRecencyMS(conv),
 		UnreadCount:        unread,
 		SourcePlatform:     "sms",
 		LastMessagePreview: strings.TrimSpace(conv.GetLatestMessage().GetDisplayContent()),
@@ -504,7 +505,7 @@ func (a *App) CarFolderConversations(folder string) ([]CarFolderConversation, er
 			return nil, carErr(http.StatusBadGateway, "Google Messages couldn't list the folder: %v", err)
 		}
 		for _, conv := range resp.GetConversations() {
-			id := conv.GetConversationID()
+			id := client.ConversationID(conv)
 			if id == "" || seen[id] || !carFolderMatches(folder, conv.GetStatus()) {
 				continue
 			}
@@ -549,7 +550,7 @@ func (a *App) CarFolderMessages(conversationID string) ([]*db.Message, error) {
 	}
 	out := []*db.Message{}
 	for _, msg := range resp.GetMessages() {
-		if msg == nil || msg.GetMessageID() == "" {
+		if msg == nil || client.MessageID(msg) == "" {
 			continue
 		}
 		status := "unknown"
@@ -561,7 +562,7 @@ func (a *App) CarFolderMessages(conversationID string) ([]*db.Message, error) {
 		}
 		name, number := client.ExtractSenderInfo(msg)
 		m := &db.Message{
-			MessageID:      msg.GetMessageID(),
+			MessageID:      client.MessageID(msg),
 			ConversationID: conversationID,
 			SenderName:     name,
 			SenderNumber:   number,

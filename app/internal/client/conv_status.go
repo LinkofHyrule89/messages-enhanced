@@ -17,13 +17,17 @@ func GoogleConversationDeleted(conv *gmproto.Conversation) bool {
 // the phone: archived there -> "archive" here, active again (e.g. a new
 // message) -> back to Recent. Other statuses leave the tab alone.
 func MirrorGoogleConversationStatus(store *db.Store, logger zerolog.Logger, conv *gmproto.Conversation) {
+	id := ConversationID(conv)
+	if id == "" {
+		return
+	}
 	// Google's conversation type drives the composer's "RCS message" /
 	// "Text message" placeholder.
 	switch conv.GetType() {
 	case gmproto.ConversationType_RCS:
-		_ = store.SetConversationDisplayProtocol(conv.GetConversationID(), "RCS")
+		_ = store.SetConversationDisplayProtocol(id, "RCS")
 	case gmproto.ConversationType_SMS:
-		_ = store.SetConversationDisplayProtocol(conv.GetConversationID(), "Text")
+		_ = store.SetConversationDisplayProtocol(id, "Text")
 	}
 	var archived bool
 	switch conv.GetStatus() {
@@ -31,22 +35,22 @@ func MirrorGoogleConversationStatus(store *db.Store, logger zerolog.Logger, conv
 		archived = true
 	case gmproto.ConversationStatus_ACTIVE:
 		archived = false
-		if changed, _ := store.UnmirrorGoogleSpam(conv.GetConversationID()); changed {
-			logger.Info().Str("conv_id", conv.GetConversationID()).Msg("Conversation left Google spam/blocked")
+		if changed, _ := store.UnmirrorGoogleSpam(id); changed {
+			logger.Info().Str("conv_id", id).Msg("Conversation left Google spam/blocked")
 		}
 	case gmproto.ConversationStatus_SPAM_FOLDER, gmproto.ConversationStatus_BLOCKED_FOLDER:
-		if changed, err := store.MirrorGoogleSpam(conv.GetConversationID()); err != nil {
-			logger.Warn().Err(err).Str("conv_id", conv.GetConversationID()).Msg("Failed to mirror Google spam state")
+		if changed, err := store.MirrorGoogleSpam(id); err != nil {
+			logger.Warn().Err(err).Str("conv_id", id).Msg("Failed to mirror Google spam state")
 		} else if changed {
-			logger.Info().Str("conv_id", conv.GetConversationID()).Msg("Mirrored Google spam/blocked state")
+			logger.Info().Str("conv_id", id).Msg("Mirrored Google spam/blocked state")
 		}
 		return
 	default:
 		return
 	}
-	if changed, err := store.MirrorGoogleArchive(conv.GetConversationID(), archived); err != nil {
-		logger.Warn().Err(err).Str("conv_id", conv.GetConversationID()).Msg("Failed to mirror Google archive state")
+	if changed, err := store.MirrorGoogleArchive(id, archived); err != nil {
+		logger.Warn().Err(err).Str("conv_id", id).Msg("Failed to mirror Google archive state")
 	} else if changed {
-		logger.Info().Str("conv_id", conv.GetConversationID()).Bool("archived", archived).Msg("Mirrored Google archive state")
+		logger.Info().Str("conv_id", id).Bool("archived", archived).Msg("Mirrored Google archive state")
 	}
 }
