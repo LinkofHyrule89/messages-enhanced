@@ -28,4 +28,23 @@ object Drafts {
     /** Chat list preview text for a conversation with a draft. */
     fun listPreview(draft: String): String =
         "Draft: " + draft.replace('\n', ' ').replace('\u00A0', ' ').trim()
+
+    /**
+     * Composer text left after [sentSnapshot] is handed to a send.
+     * An exact match clears. Characters typed onto the end of that snapshot stay.
+     * A box that no longer starts with the snapshot is left as the user has it.
+     */
+    fun afterSend(current: String, sentSnapshot: String): String {
+        if (sentSnapshot.isEmpty()) return current
+        if (current == sentSnapshot) return ""
+        if (current.startsWith(sentSnapshot)) return current.substring(sentSnapshot.length)
+        return current
+    }
+
+    /**
+     * One edit that arrives while [pendingCut] is still the unsent snapshot.
+     * The cut is applied once: a later message that happens to start the same way is kept.
+     */
+    fun typedWhileSending(typed: String, pendingCut: String?): String =
+        if (pendingCut.isNullOrEmpty()) typed else afterSend(typed, pendingCut)
 }

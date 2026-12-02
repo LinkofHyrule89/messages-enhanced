@@ -42,4 +42,22 @@ class DraftsTest {
     @Test fun listPreview() {
         assertEquals("Draft: hi \u0040Sam there", Drafts.listPreview("hi\n\u00A0@Sam\u00A0there").replace("  ", " "))
     }
+
+    @Test fun sendClearsOnlyTheTextThatWasSent() {
+        assertEquals("", Drafts.afterSend("hello", "hello"))
+        assertEquals(" next", Drafts.afterSend("hello next", "hello"))
+        assertEquals("bye", Drafts.afterSend("bye", "hello"))
+        assertEquals("still here", Drafts.afterSend("still here", ""))
+    }
+
+    @Test fun typingDuringSendKeepsTheUnsentSuffix() {
+        val sent = "hello"
+        var cut: String? = sent
+        var draft = Drafts.afterSend(sent, sent)
+        assertEquals("", draft)
+        draft = Drafts.typedWhileSending("hello!", cut)
+        cut = null
+        assertEquals("!", draft)
+        assertEquals("hello again", Drafts.typedWhileSending("hello again", cut))
+    }
 }
