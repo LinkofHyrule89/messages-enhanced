@@ -411,6 +411,16 @@ func newApp(logger zerolog.Logger, runRepairSweeps bool) (*App, error) {
 // best-effort: failures are logged, never fatal. Only store-owning
 // entrypoints (New) run them; per-session clients (NewClient) must not.
 func repairStartupArtifacts(logger zerolog.Logger, store *db.Store) {
+	if messages, conversations, err := store.DeleteBlankIdentityRows(); err != nil {
+		logger.Warn().Err(err).Msg("Failed to remove blank-id message and conversation rows")
+	} else {
+		if messages > 0 {
+			logger.Info().Int("removed", messages).Msg("Removed blank-id message rows")
+		}
+		if conversations > 0 {
+			logger.Info().Int("removed", conversations).Msg("Removed blank-id conversation rows")
+		}
+	}
 	if report, err := store.RepairLegacyArtifacts(); err != nil {
 		logger.Warn().Err(err).Msg("Failed to repair legacy message artifacts")
 	} else {

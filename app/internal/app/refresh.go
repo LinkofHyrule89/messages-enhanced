@@ -8,6 +8,7 @@ import (
 
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 
+	"github.com/maxghenis/openmessage/internal/client"
 	"github.com/maxghenis/openmessage/internal/db"
 )
 
@@ -195,13 +196,16 @@ func (a *App) refreshFromGoogle(scope string) error {
 			if !a.backfillClientStillCurrent(token) {
 				return errors.New("Google Messages disconnected during refresh")
 			}
-			id := conv.GetConversationID()
+			id := client.ConversationID(conv)
 			if id == "" || seen[id] {
+				if id == "" {
+					client.LogSkippedConversation(a.Logger, conv)
+				}
 				continue
 			}
 			seen[id] = true
 			if fo.name == "inbox" {
-				if ts := conv.GetLastMessageTimestamp() / 1000; ts > 0 && (oldestInboxMS == 0 || ts < oldestInboxMS) {
+				if ts := client.ConversationRecencyMS(conv); ts > 0 && (oldestInboxMS == 0 || ts < oldestInboxMS) {
 					oldestInboxMS = ts
 				}
 			}
@@ -234,7 +238,7 @@ func (a *App) refreshFromGoogle(scope string) error {
 			}
 			checked++
 			conv, err := gm.GetConversation(id)
-			if err != nil || conv == nil || conv.GetConversationID() == "" {
+			if err != nil || conv == nil || client.ConversationID(conv) == "" {
 				continue
 			}
 			if _, err := a.storeConversationSnapshot(conv, false); err == nil {

@@ -12,6 +12,7 @@ import (
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 
 	"github.com/maxghenis/openmessage/internal/app"
+	"github.com/maxghenis/openmessage/internal/client"
 	"github.com/maxghenis/openmessage/internal/db"
 )
 
@@ -79,10 +80,14 @@ func sendGroupMessageHandler(a *app.App, v2Options ...*V2Dependencies) server.To
 			if conv == nil {
 				return errorResult("no conversation returned"), nil
 			}
+			convID := client.ConversationID(conv)
+			if convID == "" {
+				return errorResult("no conversation id returned"), nil
+			}
 			if err := upsertGoogleConversation(a, conv); err != nil {
 				return errorResult(fmt.Sprintf("failed to persist conversation: %v", err)), nil
 			}
-			return submitV2Text(ctx, a, v2, args, conv.GetConversationID(), message), nil
+			return submitV2Text(ctx, a, v2, args, convID, message), nil
 		}
 
 		cli := a.GetClient()
@@ -105,7 +110,11 @@ func sendGroupMessageHandler(a *app.App, v2Options ...*V2Dependencies) server.To
 			return errorResult("no conversation returned"), nil
 		}
 
-		payload := app.BuildSendPayload(conv.GetConversationID(), message, "", "", nil)
+		convID := client.ConversationID(conv)
+		if convID == "" {
+			return errorResult("no conversation id returned"), nil
+		}
+		payload := app.BuildSendPayload(convID, message, "", "", nil)
 		resp, err := cli.GM.SendMessage(payload)
 		if err != nil {
 			if !a.HandleGoogleAuthExpiredError(err) {
@@ -124,7 +133,7 @@ func sendGroupMessageHandler(a *app.App, v2Options ...*V2Dependencies) server.To
 		// Persist so the group send appears in local history (like 1:1 sends).
 		outgoing := &db.Message{
 			MessageID:      payload.TmpID,
-			ConversationID: conv.GetConversationID(),
+			ConversationID: convID,
 			Body:           message,
 			IsFromMe:       true,
 			TimestampMS:    time.Now().UnixMilli(),

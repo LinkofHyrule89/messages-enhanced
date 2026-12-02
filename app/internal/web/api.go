@@ -2357,7 +2357,11 @@ func APIHandlerWithOptions(store *db.Store, cli *client.Client, logger zerolog.L
 			return
 		}
 
-		convoID := conv.GetConversationID()
+		convoID := client.ConversationID(conv)
+		if convoID == "" {
+			httpError(w, "no conversation returned", 502)
+			return
+		}
 		name := req.PhoneNumber
 		// Try to get a name from participants
 		for _, p := range conv.GetParticipants() {

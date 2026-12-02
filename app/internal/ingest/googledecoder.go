@@ -144,7 +144,11 @@ func (d *GoogleDecoder) Decode(
 		if err := proto.Unmarshal(envelope.ProtoB64, &conversation); err != nil {
 			return nil, fmt.Errorf("decode Google conversation protobuf: %w", err)
 		}
-		return []bridge.Event{googleConversationEvent(&conversation)}, nil
+		ev := googleConversationEvent(&conversation)
+		if ev.Conversation == nil || ev.Conversation.RemoteConversationID == "" {
+			return nil, nil
+		}
+		return []bridge.Event{ev}, nil
 	default:
 		return nil, fmt.Errorf("decode Google ingress envelope: kind %q is unsupported", envelope.Kind)
 	}
@@ -167,6 +171,11 @@ func (d *GoogleDecoder) decodeMessage(
 		}
 		return nil, nil
 	}
+	messageID := client.MessageID(message)
+	conversationID := client.MessageConversationID(message)
+	if messageID == "" || conversationID == "" {
+		return nil, nil
+	}
 
 	sender := bridge.IdentityRef{
 		Raw:    senderNumber,
@@ -178,7 +187,7 @@ func (d *GoogleDecoder) decodeMessage(
 		direction = "outgoing"
 	}
 	clientRequestID := ""
-	if tmpID := message.GetTmpID(); fromMe && tmpID != "" && tmpID != message.GetMessageID() {
+	if tmpID := message.GetTmpID(); fromMe && tmpID != "" && tmpID != messageID {
 		clientRequestID = tmpID
 	}
 	occurredAt := time.UnixMilli(message.GetTimestamp() / 1000)
@@ -190,8 +199,8 @@ func (d *GoogleDecoder) decodeMessage(
 	events := []bridge.Event{{
 		Kind: bridge.EventMessage,
 		Message: &bridge.MessageEvent{
-			RemoteConversationID: message.GetConversationID(),
-			RemoteMessageID:      message.GetMessageID(),
+			RemoteConversationID: conversationID,
+			RemoteMessageID:      messageID,
 			ClientRequestID:      clientRequestID,
 			Sender:               sender,
 			Direction:            direction,
@@ -277,7 +286,7 @@ func googleConversationEvent(conversation *gmproto.Conversation) bridge.Event {
 	return bridge.Event{
 		Kind: bridge.EventConversation,
 		Conversation: &bridge.ConversationEvent{
-			RemoteConversationID: conversation.GetConversationID(),
+			RemoteConversationID: client.ConversationID(conversation),
 			Kind:                 kind,
 			Title:                conversation.GetName(),
 			Participants:         participants,
@@ -294,8 +303,8 @@ func googleReactionEvent(
 	return bridge.Event{
 		Kind: bridge.EventReaction,
 		Reaction: &bridge.ReactionEvent{
-			RemoteConversationID:  message.GetConversationID(),
-			TargetRemoteMessageID: message.GetMessageID(),
+			RemoteConversationID:  client.MessageConversationID(message),
+			TargetRemoteMessageID: client.MessageID(message),
 			Actor:                 actor,
 			Emoji:                 emoji,
 			Action:                action,

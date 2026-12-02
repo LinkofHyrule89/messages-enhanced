@@ -12,6 +12,7 @@ import (
 	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 
 	"github.com/maxghenis/openmessage/internal/app"
+	"github.com/maxghenis/openmessage/internal/client"
 	"github.com/maxghenis/openmessage/internal/db"
 )
 
@@ -160,14 +161,18 @@ func sendMessageHandler(a *app.App, v2Options ...*V2Dependencies) server.ToolHan
 			if conv == nil {
 				return errorResult("no conversation returned"), nil
 			}
+			convID := client.ConversationID(conv)
+			if convID == "" {
+				return errorResult("no conversation id returned"), nil
+			}
 			if err := upsertGoogleConversation(a, conv); err != nil {
 				return errorResult(fmt.Sprintf("failed to persist conversation: %v", err)), nil
 			}
 			if v2 != nil {
-				return submitV2Text(ctx, a, v2, args, conv.GetConversationID(), message), nil
+				return submitV2Text(ctx, a, v2, args, convID, message), nil
 			}
 			myParticipantID, simPayload := app.ExtractSIMAndParticipant(conv)
-			payload := app.BuildSendPayload(conv.GetConversationID(), message, "", myParticipantID, simPayload)
+			payload := app.BuildSendPayload(convID, message, "", myParticipantID, simPayload)
 			resp, err := sendGoogleTextPayload(a, payload)
 			if err != nil {
 				if !a.HandleGoogleAuthExpiredError(err) {
@@ -183,7 +188,7 @@ func sendMessageHandler(a *app.App, v2Options ...*V2Dependencies) server.ToolHan
 			now := time.Now().UnixMilli()
 			outgoing := &db.Message{
 				MessageID:      payload.TmpID,
-				ConversationID: conv.GetConversationID(),
+				ConversationID: convID,
 				Body:           message,
 				IsFromMe:       true,
 				TimestampMS:    now,
@@ -198,7 +203,7 @@ func sendMessageHandler(a *app.App, v2Options ...*V2Dependencies) server.ToolHan
 			if err != nil {
 				return errorResult(fmt.Sprintf("failed to load sent message: %v", err)), nil
 			}
-			persistedConv, err := a.Store.GetConversation(conv.GetConversationID())
+			persistedConv, err := a.Store.GetConversation(convID)
 			if err != nil {
 				return errorResult(fmt.Sprintf("failed to load conversation: %v", err)), nil
 			}
@@ -328,14 +333,18 @@ func upsertGoogleConversation(a *app.App, conv *gmproto.Conversation) error {
 			participantsJSON = string(b)
 		}
 	}
+	convID := client.ConversationID(conv)
+	if convID == "" {
+		return db.ErrEmptyIdentity
+	}
 	pinned := conv.GetPinned()
-	lastTS := conv.GetLastMessageTimestamp() / 1000
+	lastTS := client.ConversationRecencyMS(conv)
 	if lastTS == 0 {
 		lastTS = time.Now().UnixMilli()
 	}
 	return a.Store.UpsertConversation(&db.Conversation{
-		ConversationID: conv.GetConversationID(),
-		Name:           firstNonEmpty(conv.GetName(), conv.GetConversationID()),
+		ConversationID: convID,
+		Name:           firstNonEmpty(conv.GetName(), convID),
 		IsGroup:        conv.GetIsGroupChat(),
 		Participants:   participantsJSON,
 		LastMessageTS:  lastTS,

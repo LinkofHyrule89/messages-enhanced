@@ -533,7 +533,7 @@ func (r *run) teeIngress(evt any, receivedAt time.Time) {
 			err = r.sink.AppendIngress(context.Background(), bridge.RawIngressRecord{
 				AccountID:    r.request.AccountID,
 				Generation:   r.request.Generation,
-				DedupeKey:    googleIngressDedupeKey("msg", event.GetMessageID(), protoBytes),
+				DedupeKey:    googleIngressDedupeKey("msg", client.MessageID(event.Message), protoBytes),
 				Codec:        ingest.GoogleCodec,
 				CodecVersion: ingest.GoogleCodecVersion,
 				ReceivedAt:   receivedAt,
@@ -547,7 +547,7 @@ func (r *run) teeIngress(evt any, receivedAt time.Time) {
 			err = r.sink.AppendIngress(context.Background(), bridge.RawIngressRecord{
 				AccountID:    r.request.AccountID,
 				Generation:   r.request.Generation,
-				DedupeKey:    googleIngressDedupeKey("conv", event.GetConversationID(), protoBytes),
+				DedupeKey:    googleIngressDedupeKey("conv", client.ConversationID(event), protoBytes),
 				Codec:        ingest.GoogleCodec,
 				CodecVersion: ingest.GoogleCodecVersion,
 				ReceivedAt:   receivedAt,

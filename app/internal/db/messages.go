@@ -39,6 +39,9 @@ func (s *Store) UpsertMessage(m *Message) error {
 }
 
 func upsertMessageTx(tx *sql.Tx, m *Message) error {
+	if m == nil || blankID(m.MessageID) || blankID(m.ConversationID) {
+		return ErrEmptyIdentity
+	}
 	if strings.TrimSpace(m.SourcePlatform) == "" {
 		m.SourcePlatform = "sms"
 	}

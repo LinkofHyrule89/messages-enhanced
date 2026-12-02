@@ -218,8 +218,13 @@ func RecordMessageEncryption(store *db.Store, msg *gmproto.Message) {
 	if store == nil || msg == nil {
 		return
 	}
+	messageID := MessageID(msg)
+	conversationID := MessageConversationID(msg)
+	if messageID == "" || conversationID == "" {
+		return
+	}
 	if enc, ok := MessageEncryption(msg); ok {
-		_ = store.SetMessageEncryption(msg.GetMessageID(), msg.GetConversationID(), msg.GetTimestamp()/1000, enc)
+		_ = store.SetMessageEncryption(messageID, conversationID, msg.GetTimestamp()/1000, enc)
 	}
 }
 
@@ -233,5 +238,10 @@ func RecordMessageStatusText(store *db.Store, msg *gmproto.Message) {
 	if st < gmproto.MessageStatusType_OUTGOING_COMPLETE || st >= gmproto.MessageStatusType_INCOMING_COMPLETE {
 		return
 	}
-	_ = store.SetMessageStatusText(msg.GetMessageID(), msg.GetConversationID(), msg.GetMessageStatus().GetStatusText())
+	messageID := MessageID(msg)
+	conversationID := MessageConversationID(msg)
+	if messageID == "" || conversationID == "" {
+		return
+	}
+	_ = store.SetMessageStatusText(messageID, conversationID, msg.GetMessageStatus().GetStatusText())
 }
