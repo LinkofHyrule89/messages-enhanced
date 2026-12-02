@@ -19,6 +19,18 @@
   --z: 1; /* UI zoom (set on <html> by zoom.js); zoom also scales vh/vw, so divide */
   font-size: 26px;
 }
+/* Light appearance: surfaces flip, accent stays a filled blue so mention chips
+   keep light text. Set from settings.appearance (dark unless "light"). */
+html[data-appearance="light"] {
+  color-scheme: light;
+  --bg: #f4f6f8;
+  --panel: #ffffff;
+  --panel-2: #e8edf3;
+  --line: #d5dbe3;
+  --text: #1b1e23;
+  --muted: #5c6770;
+  --them: #e6ebf1;
+}
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
   font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", Arial, sans-serif, "Noto Color Emoji", "Apple Color Emoji"; }
@@ -869,7 +881,6 @@ html.desk .thread-view > .messages { margin-bottom: calc(-1 * var(--dock-h, 0.0p
 html.desk .thread-view > .compose, html.desk .thread-view > .quick-replies { position: relative; z-index: 3; background: transparent; border-top: 0;
   pointer-events: none; }
 html.desk .thread-view > .compose > *, html.desk .thread-view > .quick-replies > * { pointer-events: auto; }
-html.desk .thread-view > .compose > .compose-mention-layer { pointer-events: none; }
 html.desk .thread-view > .compose .compose-input { background: var(--panel); border-color: transparent; box-shadow: 0 3px 19px rgba(0, 0, 0, .4); }
 html.desk .thread-view > .compose .compose-input:focus { border-color: var(--accent); }
 html.desk .thread-view > .compose > .btn, html.desk .thread-view > .compose > button { box-shadow: 0 3px 16px rgba(0, 0, 0, .35); }
@@ -1289,11 +1300,16 @@ html.desk .jump-newest svg { width: 26px; height: 26px; }
 .mention-opt.sel, .mention-opt:hover { background: rgba(62,139,255,.18); }
 html.car .mention-opt { padding: 16px 18px; font-size: 1.25em; }
 
-/* @mentions inside the composer: accent text + rounded translucent pill (layer drawn by app.js) */
-::highlight(me-mention) { color: var(--accent); }
-.compose-mention-layer { position: absolute; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; }
-.compose-mention-pill { position: absolute; border-radius: 999px; background: rgba(127,127,127,.2); }
-html.car .compose-mention-pill { border-radius: 999px; }
+/* Composer mention: filled accent pill, light text. The chip is atomic
+   (contenteditable=false), so the caret and spellcheck stay outside it.
+   Same colors on the dark page and the light appearance. */
+.compose-input .mention-chip {
+  display: inline-block; margin: 0 1px; padding: 0 0.45em; border-radius: 999px;
+  background: var(--accent, #3e8bff); color: #fff; font-weight: 600; line-height: 1.35;
+  white-space: nowrap; user-select: all; -webkit-user-select: all; text-decoration: none;
+  vertical-align: baseline; cursor: default;
+}
+html[data-appearance="light"] .compose-input .mention-chip { background: var(--accent, #1a73e8); color: #fff; }
 
 /* @mention picker, Google Messages style: rounded dark card just above the composer, photo + @Full Name rows */
 .mention-picker { margin: 0 8px 8px; padding: 8px 0; max-height: 320px; background: #1e1f22; border-radius: 24px; box-shadow: 0 6px 24px rgba(0,0,0,.45); }

@@ -2779,7 +2779,10 @@
     t.dispatchEvent(new Event("input", { bubbles: true }));
   }
   // Backspace right after a mention: "@First Last" -> "@First", then removed.
+  // keydown and beforeinput both see one Backspace; the lock keeps that to one edit.
+  var mentionBsLock = false;
   function mentionBackspace(e) {
+    if (mentionBsLock) { if (e && e.preventDefault) e.preventDefault(); return true; }
     var t = $("input"), pos = t.selectionStart;
     if (pos == null || pos !== t.selectionEnd) return false;
     var v = t.value, before = v.slice(0, pos);
@@ -2789,6 +2792,8 @@
     if (words.length > 1) repl = NB + "@" + words[0] + NB;
     else repl = "";
     e.preventDefault();
+    mentionBsLock = true;
+    setTimeout(function () { mentionBsLock = false; }, 0);
     t.value = v.slice(0, start) + repl + v.slice(pos);
     var c = start + repl.length;
     t.setSelectionRange(c, c); autosize();
@@ -2809,77 +2814,19 @@
     var t = $("input"), b = el("div", "mention-picker");
     b.id = "mentionPicker"; b.hidden = true; b.setAttribute("role", "listbox");
     var form = $("compose"); form.parentNode.insertBefore(b, form);
-    t.addEventListener("input", function () { mentionSel = 0; updateMentions(); renderComposerMentions(); });
-    t.addEventListener("scroll", renderComposerMentions);
-    window.addEventListener("resize", renderComposerMentions);
+    t.addEventListener("input", function () { mentionSel = 0; updateMentions(); });
     t.addEventListener("keyup", function (e) { if (e.key === "ArrowLeft" || e.key === "ArrowRight") updateMentions(); });
     t.addEventListener("blur", function () { setTimeout(hideMentions, 150); });
     // Android keyboards send Backspace as beforeinput deleteContentBackward.
     t.addEventListener("beforeinput", function (e) { if (e.inputType === "deleteContentBackward" && !e.isComposing) mentionBackspace(e); });
   }
-  // Chip highlight for valid NBSP@NameNBSP mentions inside the composer.
-  // The box is a flat contenteditable (text + <br>, see composer.js), so we
-  // don't add spans to it: accent text uses the CSS Custom Highlight API and
-  // the rounded pill is a translucent layer drawn from the ranges' rects.
-  var COMPOSE_MENTION_RE = /(^|\u00A0)@([^\u00A0\n@]{1,60})\u00A0/g, mentionLayer = null;
-  function composerPoint(t, i) {
-    var pos = 0;
-    for (var c = t.firstChild; c; c = c.nextSibling) {
-      var len = c.nodeType === 3 ? c.data.length : 1;
-      if (c.nodeType === 3 && i <= pos + len) return { node: c, off: i - pos };
-      pos += len;
-    }
-    return null;
-  }
-  function composerMentionRanges(t) {
-    var v = t.value || "", out = [], m;
-    if (v.indexOf("@") < 0) return out;
-    COMPOSE_MENTION_RE.lastIndex = 0;
-    while ((m = COMPOSE_MENTION_RE.exec(v))) {
-      var a = m.index + m[1].length, b = a + 1 + m[2].length;
-      var p = composerPoint(t, a), q = composerPoint(t, b);
-      if (p && q && p.node === q.node) {
-        var r = document.createRange();
-        r.setStart(p.node, p.off); r.setEnd(q.node, q.off);
-        out.push(r);
-      }
-      COMPOSE_MENTION_RE.lastIndex = Math.max(b, COMPOSE_MENTION_RE.lastIndex - 1);
-    }
-    return out;
-  }
-  function renderComposerMentions() {
-    var t = $("input"), form = $("compose");
-    if (!t || !form) return;
-    var ranges = composerMentionRanges(t);
-    if (window.CSS && CSS.highlights && window.Highlight) {
-      if (ranges.length) CSS.highlights.set("me-mention", new Highlight(...ranges)); else CSS.highlights.delete("me-mention");
-    }
-    if (!mentionLayer) {
-      mentionLayer = el("div", "compose-mention-layer");
-      mentionLayer.setAttribute("aria-hidden", "true");
-      form.appendChild(mentionLayer);
-    }
-    mentionLayer.textContent = "";
-    if (!ranges.length) return;
-    if (getComputedStyle(form).position === "static") form.style.position = "relative";
-    var fr = form.getBoundingClientRect(), tr = t.getBoundingClientRect();
-    ranges.forEach(function (r) {
-      Array.prototype.forEach.call(r.getClientRects(), function (rc) {
-        if (rc.width < 1 || rc.bottom <= tr.top || rc.top >= tr.bottom) return;
-        var pad = 3, d = el("div", "compose-mention-pill");
-        d.style.left = (rc.left - fr.left - pad) + "px";
-        d.style.top = (Math.max(rc.top, tr.top) - fr.top - 1) + "px";
-        d.style.width = (rc.width + pad * 2) + "px";
-        d.style.height = (Math.min(rc.bottom, tr.bottom) - Math.max(rc.top, tr.top) + 2) + "px";
-        mentionLayer.appendChild(d);
-      });
-    });
-  }
+  // Mention chips are real atomic elements inside the composer (composer.js).
+  // The label is the name in the sent "\u00A0@Name\u00A0" token, the same
+  // string Android inserts (full participant name, else first name).
   function autosize() {
     var t = $("input");
     t.style.height = "auto";
     t.style.height = Math.min(t.scrollHeight, 260) + "px";
-    renderComposerMentions();
     // No sending while dictating: finish (Done) and review first.
     $("sendBtn").disabled = (!t.value.trim() && !state.pending.length) || state.transcribing || !!state.rec;
   }
@@ -3074,9 +3021,14 @@
     patchConv(convID, l);
     return l;
   }
+  // Trim ordinary whitespace. No-break spaces stay: they wrap an @mention,
+  // and String.trim() would strip them off a mention at either end.
+  function mentionSafeTrim(v) {
+    return String(v == null ? "" : v).replace(/^[^\S\u00A0]+/, "").replace(/[^\S\u00A0]+$/, "");
+  }
   function sendMessage(ev) {
     if (ev) ev.preventDefault();
-    var t = $("input"), text = t.value.trim();
+    var t = $("input"), text = mentionSafeTrim(t.value);
     if ((!text && !state.pending.length) || !state.current || state.rec || state.transcribing) return;
     if (state.pending.length) {
       // Pasted / dropped attachments go first, through the same path as
@@ -3085,7 +3037,7 @@
       var files = state.pending.map(function (p) { return p.file; });
       clearPending();
       files.forEach(sendMedia);
-      text = t.value.trim();
+      text = mentionSafeTrim(t.value);
       showEmoji(false);
       if (!text) { autosize(); return; }
     }
@@ -4118,8 +4070,20 @@
       e.preventDefault();
       if (files.length) { takeFiles(files); return; }
       // Text only, as plain text (no pasted formatting in the box).
+      // A mention token keeps its no-break spaces, which insertText can drop.
       var text = e.clipboardData ? e.clipboardData.getData("text/plain") : "";
-      if (text) document.execCommand("insertText", false, text.replace(/\r\n?/g, "\n"));
+      if (!text) return;
+      text = text.replace(/\r\n?/g, "\n");
+      if (text.indexOf("\u00A0") >= 0) {
+        var v = box.value, a = box.selectionStart || 0, b = box.selectionEnd || 0;
+        if (b < a) { var s = a; a = b; b = s; }
+        box.value = v.slice(0, a) + text + v.slice(b);
+        var c = a + text.length;
+        try { box.setSelectionRange(c, c); } catch (err) {}
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+        return;
+      }
+      document.execCommand("insertText", false, text);
     });
     box.addEventListener("beforeinput", function (e) {
       var it = e.inputType;
@@ -4271,8 +4235,9 @@
   }
   function applyGlobalTheme(s) {
     s = s || loadSettings();
-    var p = paletteByID(s.theme || "");
     var root = document.documentElement;
+    root.setAttribute("data-appearance", s.appearance === "light" ? "light" : "dark");
+    var p = paletteByID(s.theme || "");
     if (p) paintThemeVars(root, p);
     else clearThemeVars(root);
   }
