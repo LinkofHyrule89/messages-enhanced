@@ -70,10 +70,28 @@ func (a *App) CarBlockConversation(conversationID string, block, report bool) (*
 }
 
 // CarMessageAction runs resend / download / fullsize for one message.
+// The response message_id stays the stored id the caller sent. The Google
+// RPC uses the cursor id. actionMessageID on a full-size request is a new
+// UUID and is not resolved.
 func (a *App) CarMessageAction(messageID, action string) (map[string]any, error) {
 	messageID = strings.TrimSpace(messageID)
 	if messageID == "" {
 		return nil, carErr(http.StatusBadRequest, "message_id is required")
+	}
+	switch action {
+	case "resend", "download", "fullsize":
+	default:
+		return nil, carErr(http.StatusBadRequest, "unknown action")
+	}
+	convID := ""
+	if a != nil && a.Store != nil {
+		if m, err := a.Store.GetMessageByID(messageID); err == nil && m != nil {
+			convID = m.ConversationID
+		}
+	}
+	resolved := a.ResolveGoogleMessageID(convID, messageID)
+	if resolved.ID == "" {
+		return nil, carErr(http.StatusBadGateway, "Google Messages couldn't address that message")
 	}
 	x, err := a.gmExtras()
 	if err != nil {
@@ -81,16 +99,15 @@ func (a *App) CarMessageAction(messageID, action string) (map[string]any, error)
 	}
 	switch action {
 	case "resend":
-		err = x.ResendMessage(messageID)
+		err = x.ResendMessage(resolved.ID)
 	case "download":
-		err = x.DownloadMessage(messageID)
+		err = x.DownloadMessage(resolved.ID)
 	case "fullsize":
-		_, err = x.GetFullSizeImage(messageID, uuid.NewString())
-	default:
-		return nil, carErr(http.StatusBadRequest, "unknown action")
+		_, err = x.GetFullSizeImage(resolved.ID, uuid.NewString())
 	}
 	if err != nil {
 		a.HandleGoogleAuthExpiredError(err)
+		logGoogleMessageRPC(a.Logger, convID, resolved.Kind, "Google message action failed", err)
 		return nil, carErr(http.StatusBadGateway, "Google Messages couldn't do that: %v", err)
 	}
 	return map[string]any{"message_id": messageID, "action": action, "ok": true}, nil

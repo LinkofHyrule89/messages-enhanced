@@ -1736,6 +1736,37 @@ test('rerenders when an older visible message changes outside the former tail wi
   await expect(targetMessage.locator('.reaction-pill')).toContainText('🔥');
 });
 
+test('rolls back an optimistic reaction when the server rejects it', async ({ page }) => {
+  let releaseRoute;
+  const gate = new Promise((resolve) => {
+    releaseRoute = resolve;
+  });
+  await page.route('**/api/react', async (route) => {
+    await gate;
+    await route.fulfill({
+      status: 502,
+      contentType: 'application/json',
+      body: JSON.stringify({ error: 'Google Messages rejected the reaction' }),
+    });
+  });
+
+  await openConversation(page, 'Sarah Chen');
+  const message = page.locator('#messages-area .msg').last();
+  const messageID = await message.getAttribute('data-msg-id');
+  const target = page.locator(`#messages-area .msg[data-msg-id="${messageID}"]`);
+  await expect(target.locator('.reaction-pill')).toHaveCount(0);
+
+  await target.scrollIntoViewIfNeeded();
+  await target.hover();
+  await target.locator('.action-react').click();
+  await target.locator('.emoji-picker button').first().click();
+  await expect(target.locator('.reaction-pill')).toHaveCount(1);
+
+  releaseRoute();
+  await expect(page.locator('#thread-feedback')).toContainText('Google Messages rejected the reaction');
+  await expect(target.locator('.reaction-pill')).toHaveCount(0);
+});
+
 test('ignores stale avatar fetches when reusing an avatar node', async ({ page }) => {
   await page.evaluate(() => {
     window.__avatarHydrationTest = { pending: [] };

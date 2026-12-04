@@ -154,6 +154,11 @@ type APIOptions struct {
 	// conversation on the phone when the web app moves it into or out of
 	// the Archive tab.
 	ArchiveOnGoogle func(conversationID string, archived bool) error
+	// SendGoogleReaction, when set, replaces cli.GM.SendReaction. Tests use
+	// it to observe the wire id. Production leaves it nil.
+	SendGoogleReaction func(payload *gmproto.SendReactionRequest) (*gmproto.SendReactionResponse, error)
+	// FetchGoogleMessages, when set, replaces the reaction-path message lookup.
+	FetchGoogleMessages func(conversationID string) ([]*gmproto.Message, error)
 }
 
 type SearchResult struct {
@@ -2199,15 +2204,50 @@ func APIHandlerWithOptions(store *db.Store, cli *client.Client, logger zerolog.L
 			return
 		}
 
+		resolved := app.ResolveGoogleRPCID(logger, req.ConversationID, req.MessageID, func() ([]*gmproto.Message, error) {
+			if opts.FetchGoogleMessages != nil {
+				return opts.FetchGoogleMessages(req.ConversationID)
+			}
+			c := getClient()
+			if c == nil || c.GM == nil {
+				return nil, errors.New("not connected")
+			}
+			page, ferr := c.GM.FetchMessages(req.ConversationID, app.GoogleReplyLookupCount, nil)
+			if ferr != nil {
+				return nil, ferr
+			}
+			if page == nil {
+				return nil, nil
+			}
+			return page.GetMessages(), nil
+		}, func(id string) string {
+			if store == nil {
+				return ""
+			}
+			vb, cerr := store.GoogleCursorID(id)
+			if cerr != nil {
+				return ""
+			}
+			return vb
+		})
+		if resolved.ID == "" {
+			if resolved.Action == "dropped_placeholder" {
+				httpError(w, "that message is still sending", 409)
+				return
+			}
+			httpError(w, "Google Messages couldn't address that message", 502)
+			return
+		}
+
 		cli := getClient()
-		if cli == nil {
+		if cli == nil && opts.SendGoogleReaction == nil {
 			httpError(w, app.ErrNotConnected, 503)
 			return
 		}
 
 		// Get SIM payload from conversation
 		var sim *gmproto.SIMPayload
-		if req.ConversationID != "" {
+		if cli != nil && req.ConversationID != "" {
 			if conv, err := cli.GM.GetConversation(req.ConversationID); err == nil {
 				_, sim = app.ExtractSIMAndParticipant(conv)
 			} else if markGoogleAuthExpired(err) {
@@ -2216,15 +2256,27 @@ func APIHandlerWithOptions(store *db.Store, cli *client.Client, logger zerolog.L
 			}
 		}
 
-		payload := app.BuildReactionPayload(req.MessageID, req.Emoji, req.Action, sim)
-		resp, err := cli.GM.SendReaction(payload)
+		payload := app.BuildReactionPayload(resolved.ID, req.Emoji, req.Action, sim)
+		var resp *gmproto.SendReactionResponse
+		var err error
+		if opts.SendGoogleReaction != nil {
+			resp, err = opts.SendGoogleReaction(payload)
+		} else {
+			resp, err = cli.GM.SendReaction(payload)
+		}
 		if err != nil {
 			markGoogleAuthExpired(err)
+			app.LogGoogleReactionFailure(logger, req.ConversationID, resolved.Kind, err, false)
 			httpError(w, googleAPIErrorMessage("send reaction", err), 502)
 			return
 		}
+		if resp == nil || !resp.GetSuccess() {
+			app.LogGoogleReactionFailure(logger, req.ConversationID, resolved.Kind, nil, true)
+			httpError(w, "Google Messages rejected the reaction", 502)
+			return
+		}
 		writeJSON(w, map[string]any{
-			"success": resp.GetSuccess(),
+			"success": true,
 		})
 	})
 

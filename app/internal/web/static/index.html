@@ -14059,22 +14059,53 @@ body::after {
   }
 
   // ─── Reactions ───
-	  window.sendReaction = async function(messageId, emoji) {
-	    // Close pickers
-	    document.querySelectorAll('.emoji-picker.show').forEach(p => p.classList.remove('show'));
-	    document.querySelectorAll('.emoji-full-panel.show').forEach(p => p.classList.remove('show'));
-	    closeComposeGifPanel();
+  function paintOptimisticReaction(messageId, emoji) {
+    const message = loadedMessages.find(m => String(m.MessageID || '') === String(messageId || ''));
+    if (!message) return null;
+    const previous = message.Reactions || '';
+    let reactions = [];
+    if (previous) {
+      try { reactions = JSON.parse(previous); } catch (e) { reactions = []; }
+    }
+    if (!Array.isArray(reactions)) reactions = [];
+    const existing = reactions.find(r => r && r.emoji === emoji);
+    if (existing) {
+      existing.count = (Number(existing.count) || 0) + 1;
+    } else {
+      reactions.push({emoji: emoji, count: 1, actors: []});
+    }
+    message.Reactions = JSON.stringify(reactions);
+    renderLoadedMessages({stickToBottom: isThreadNearBottom()});
+    return previous;
+  }
+
+  function restoreReaction(messageId, previous) {
+    if (previous === null) return;
+    const message = loadedMessages.find(m => String(m.MessageID || '') === String(messageId || ''));
+    if (!message) return;
+    message.Reactions = previous;
+    renderLoadedMessages({stickToBottom: isThreadNearBottom()});
+  }
+
+  window.sendReaction = async function(messageId, emoji) {
+    document.querySelectorAll('.emoji-picker.show').forEach(p => p.classList.remove('show'));
+    document.querySelectorAll('.emoji-full-panel.show').forEach(p => p.classList.remove('show'));
+    closeComposeGifPanel();
+    const previousReactions = paintOptimisticReaction(messageId, emoji);
     try {
-      await postJSON('/api/react', {
+      const result = await postJSON('/api/react', {
         message_id: messageId,
         emoji: emoji,
         conversation_id: activeConvoId,
         action: 'add',
       });
-      // Reload to see updated reactions
+      if (result && result.success === false) {
+        throw new Error("Couldn't add that reaction");
+      }
       if (activeConvoId) await loadMessages(activeConvoId, {poll: true});
     } catch (err) {
-      showThreadFeedback(err.message || 'Failed to send reaction', 'send');
+      restoreReaction(messageId, previousReactions);
+      showThreadFeedback(err.message || "Couldn't add that reaction", 'send');
       console.error('Failed to send reaction:', err);
     }
   };

@@ -7,7 +7,9 @@ import (
 	"time"
 
 	"github.com/mark3labs/mcp-go/mcp"
+	"go.mau.fi/mautrix-gmessages/pkg/libgm/gmproto"
 
+	"github.com/maxghenis/openmessage/internal/app"
 	"github.com/maxghenis/openmessage/internal/db"
 )
 
@@ -43,6 +45,54 @@ func TestReactToPlaceholderDoesNotSend(t *testing.T) {
 	text := result.Content[0].(mcp.TextContent).Text
 	if !strings.Contains(text, "still sending") {
 		t.Fatalf("error = %q", text)
+	}
+}
+
+func TestReactToMessageUsesStoredCursor(t *testing.T) {
+	a := testApp(t)
+	if err := a.Store.UpsertConversation(&db.Conversation{ConversationID: "c1", SourcePlatform: "sms"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Store.UpsertGoogleMessage(&db.Message{
+		MessageID: "MxDisplayExample", ConversationID: "c1", TimestampMS: 1000,
+		Status: "INCOMING_COMPLETE", Body: "hi", SourcePlatform: "sms",
+	}, db.GoogleStoredIDs{
+		Canonical: "MxDisplayExample",
+		Display:   "MxDisplayExample",
+		Cursor:    "vb-cursor",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var got string
+	prevGet := getGoogleReactionConversation
+	prevSend := sendGoogleReaction
+	t.Cleanup(func() {
+		getGoogleReactionConversation = prevGet
+		sendGoogleReaction = prevSend
+	})
+	getGoogleReactionConversation = func(*app.App, string) (*gmproto.Conversation, error) {
+		return &gmproto.Conversation{}, nil
+	}
+	sendGoogleReaction = func(_ *app.App, payload *gmproto.SendReactionRequest) (*gmproto.SendReactionResponse, error) {
+		got = payload.GetMessageID()
+		return &gmproto.SendReactionResponse{Success: true}, nil
+	}
+	for _, action := range []string{"add", "remove", "switch"} {
+		got = ""
+		req := mcp.CallToolRequest{}
+		req.Params.Arguments = map[string]any{
+			"conversation_id": "c1",
+			"message_id":      "MxDisplayExample",
+			"emoji":           "👍",
+			"action":          action,
+		}
+		result, err := reactToMessageHandler(a)(context.Background(), req)
+		if err != nil || result.IsError {
+			t.Fatalf("%s: %v %+v", action, err, result)
+		}
+		if got != "vb-cursor" {
+			t.Fatalf("%s wire id = %q, want vb-cursor", action, got)
+		}
 	}
 }
 
