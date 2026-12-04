@@ -3050,6 +3050,53 @@ func TestSendReactionValidation(t *testing.T) {
 	}
 }
 
+func TestSendReactionResolvesCursorAndRejectsFalseSuccess(t *testing.T) {
+	var gotID string
+	var fetches int
+	ts := newTestServerWithOptions(t, APIOptions{
+		FetchGoogleMessages: func(conversationID string) ([]*gmproto.Message, error) {
+			fetches++
+			return nil, nil
+		},
+		SendGoogleReaction: func(payload *gmproto.SendReactionRequest) (*gmproto.SendReactionResponse, error) {
+			gotID = payload.GetMessageID()
+			return &gmproto.SendReactionResponse{Success: false}, nil
+		},
+	})
+	if err := ts.store.UpsertConversation(&db.Conversation{ConversationID: "c1", SourcePlatform: "sms"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ts.store.UpsertGoogleMessage(&db.Message{
+		MessageID: "MxDisplayExample", ConversationID: "c1", TimestampMS: 1000,
+		Status: "INCOMING_COMPLETE", Body: "hi", SourcePlatform: "sms",
+	}, db.GoogleStoredIDs{
+		Canonical: "MxDisplayExample",
+		Display:   "MxDisplayExample",
+		Cursor:    "vb-cursor",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	body := `{"message_id":"MxDisplayExample","emoji":"😂","conversation_id":"c1","action":"add"}`
+	resp, err := http.Post(ts.server.URL+"/api/react", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 502 {
+		t.Fatalf("status = %d, want 502", resp.StatusCode)
+	}
+	if gotID != "vb-cursor" {
+		t.Fatalf("wire id = %q, want vb-cursor", gotID)
+	}
+	if fetches != 0 {
+		t.Fatalf("fetch calls = %d, want 0 when a cursor is stored", fetches)
+	}
+	raw, _ := io.ReadAll(resp.Body)
+	if strings.Contains(string(raw), "MxDisplayExample") || strings.Contains(string(raw), "vb-cursor") {
+		t.Fatalf("error body included an id: %s", raw)
+	}
+}
+
 func TestSendReactionNoClient(t *testing.T) {
 	ts := newTestServer(t)
 

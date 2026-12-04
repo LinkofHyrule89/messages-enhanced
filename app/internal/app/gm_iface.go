@@ -83,6 +83,10 @@ func (r *realGMClient) MarkRead(conversationID, messageID string) error {
 	return r.gm.MarkRead(conversationID, messageID)
 }
 
+func (r *realGMClient) SendReaction(payload *gmproto.SendReactionRequest) (*gmproto.SendReactionResponse, error) {
+	return r.gm.SendReaction(payload)
+}
+
 // GMExtras are optional phone actions (block, resend, MMS download,
 // full-size images, top contacts). Kept out of GMClient so test mocks
 // don't need them; callers type-assert.

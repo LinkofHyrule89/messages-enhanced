@@ -75,20 +75,28 @@ func (a *App) CarDeleteMessage(messageID string) (*CarDeleteResult, error) {
 		return nil, carErr(http.StatusInternalServerError, "load message: %v", err)
 	}
 	res := &CarDeleteResult{MessageID: m.MessageID, ConversationID: m.ConversationID, Scope: "local"}
-	if isGooglePlatform(m.SourcePlatform) && !strings.HasPrefix(m.MessageID, "tmp_") {
-		gm := a.getGMClient()
-		if gm == nil {
-			return nil, carErr(http.StatusServiceUnavailable, carGoogleDisconnectedMsg)
+	if isGooglePlatform(m.SourcePlatform) {
+		resolved := a.ResolveGoogleMessageID(m.ConversationID, m.MessageID)
+		if resolved.Action != "dropped_placeholder" {
+			if resolved.ID == "" {
+				return nil, carErr(http.StatusBadGateway, "Google Messages couldn't address that message")
+			}
+			gm := a.getGMClient()
+			if gm == nil {
+				return nil, carErr(http.StatusServiceUnavailable, carGoogleDisconnectedMsg)
+			}
+			resp, err := gm.DeleteMessage(resolved.ID)
+			if err != nil {
+				a.HandleGoogleAuthExpiredError(err)
+				logGoogleMessageRPC(a.Logger, m.ConversationID, resolved.Kind, "Google delete failed", err)
+				return nil, carErr(http.StatusBadGateway, "Google Messages couldn't delete it: %v", err)
+			}
+			if resp == nil || !resp.GetSuccess() {
+				a.Logger.Warn().Str("conv_id", m.ConversationID).Str("id_kind", resolved.Kind).Bool("rejected", true).Msg("Google delete failed")
+				return nil, carErr(http.StatusBadGateway, "Google Messages refused to delete this message")
+			}
+			res.Scope = "google"
 		}
-		resp, err := gm.DeleteMessage(m.MessageID)
-		if err != nil {
-			a.HandleGoogleAuthExpiredError(err)
-			return nil, carErr(http.StatusBadGateway, "Google Messages couldn't delete it: %v", err)
-		}
-		if !resp.GetSuccess() {
-			return nil, carErr(http.StatusBadGateway, "Google Messages refused to delete this message")
-		}
-		res.Scope = "google"
 	}
 	if err := a.Store.DeleteMessageByID(m.MessageID); err != nil {
 		return nil, carErr(http.StatusInternalServerError, "delete local copy: %v", err)
@@ -143,7 +151,7 @@ func (a *App) DeleteFailedOutgoing(messageID string) (*FailedDeleteResult, error
 	}
 	google := "skipped"
 	if realGoogleMessageID(m) {
-		google = a.bestEffortGoogleDelete(m.MessageID)
+		google = a.bestEffortGoogleDelete(m)
 	}
 	if err := a.Store.PurgeFailedOutgoing(m); err != nil {
 		return nil, carErr(http.StatusInternalServerError, "delete local copy: %v", err)
@@ -174,21 +182,29 @@ func realGoogleMessageID(m *db.Message) bool {
 	return true
 }
 
-// bestEffortGoogleDelete asks the paired phone to delete messageID. The
-// local row is removed either way.
-func (a *App) bestEffortGoogleDelete(messageID string) string {
+// bestEffortGoogleDelete asks the paired phone to delete m. The local row
+// is removed either way. The Google RPC uses the cursor id; the local
+// delete stays on m.MessageID.
+func (a *App) bestEffortGoogleDelete(m *db.Message) string {
+	if m == nil {
+		return "skipped"
+	}
 	gm := a.getGMClient()
 	if gm == nil {
 		return "skipped"
 	}
-	resp, err := gm.DeleteMessage(messageID)
+	resolved := a.ResolveGoogleMessageID(m.ConversationID, m.MessageID)
+	if resolved.ID == "" {
+		return "skipped"
+	}
+	resp, err := gm.DeleteMessage(resolved.ID)
 	if err != nil {
 		a.HandleGoogleAuthExpiredError(err)
-		a.Logger.Warn().Err(err).Str("message_id", messageID).Msg("Google Messages did not delete failed outgoing message")
+		logGoogleMessageRPC(a.Logger, m.ConversationID, resolved.Kind, "Google delete failed", err)
 		return "error"
 	}
 	if resp == nil || !resp.GetSuccess() {
-		a.Logger.Warn().Str("message_id", messageID).Msg("Google Messages refused to delete failed outgoing message")
+		a.Logger.Warn().Str("conv_id", m.ConversationID).Str("id_kind", resolved.Kind).Bool("rejected", true).Msg("Google delete failed")
 		return "error"
 	}
 	return "deleted"

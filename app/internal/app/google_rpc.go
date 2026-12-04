@@ -154,65 +154,211 @@ func AdjustGoogleReplyTarget(messages []*gmproto.Message, replyToID string) (str
 	return cursor, "unchanged"
 }
 
-// PrepareGoogleReplyID resolves replyToID against one page of live messages.
-// fetch is called only when the id is not a local placeholder. A fetch error
-// keeps the original id. storedCursor, when set, supplies the Vb saved for a
-// message that is not on this page (a legacy stored id whose cursor differs).
-func PrepareGoogleReplyID(logger zerolog.Logger, conversationID, replyToID string, fetch func() ([]*gmproto.Message, error), storedCursor ...func(string) string) string {
-	replyToID = strings.TrimSpace(replyToID)
-	if replyToID == "" {
-		return ""
-	}
-	if adjusted, action := AdjustGoogleReplyTarget(nil, replyToID); action == "dropped_placeholder" {
-		logger.Info().Str("conv_id", conversationID).Str("reply_adjust", action).Msg("Google reply target adjusted")
-		return adjusted
-	}
-	if fetch == nil {
-		return applyStoredReplyCursor(logger, conversationID, replyToID, storedCursor)
-	}
-	msgs, err := fetch()
-	if err != nil {
-		logGoogleRPC(logger, conversationID, "Google reply lookup failed", err)
-		return applyStoredReplyCursor(logger, conversationID, replyToID, storedCursor)
-	}
-	adjusted, action := AdjustGoogleReplyTarget(msgs, replyToID)
-	if action == "unchanged" {
-		return applyStoredReplyCursor(logger, conversationID, adjusted, storedCursor)
-	}
-	if action == "remapped" || action == "dropped_no_cursor" {
-		logger.Info().Str("conv_id", conversationID).Str("reply_adjust", action).Msg("Google reply target adjusted")
-	}
-	return adjusted
+// GoogleRPCID is the id a Google message RPC should send.
+// ID is empty when the target must not be sent (a local placeholder, or a
+// display id whose live page has no cursor). Kind describes the stored id.
+// Action is unchanged, remapped_stored, remapped_live, dropped_placeholder,
+// or dropped_no_cursor. Local database lookups stay on the stored id.
+type GoogleRPCID struct {
+	ID     string
+	Kind   string
+	Action string
 }
 
-func applyStoredReplyCursor(logger zerolog.Logger, conversationID, replyToID string, storedCursor []func(string) string) string {
-	if replyToID == "" || len(storedCursor) == 0 || storedCursor[0] == nil {
-		return replyToID
+// GoogleMessageIDKind classifies a stored id for logs. It never returns the
+// id itself. Cursor-shaped ids and legacy field-1 ids share "legacy".
+func GoogleMessageIDKind(id string) string {
+	id = strings.TrimSpace(id)
+	switch {
+	case id == "":
+		return "empty"
+	case db.IsOutgoingPlaceholderID(id) || db.IsOpaqueClientPlaceholderID(id):
+		return "placeholder"
+	case db.IsNestedDisplayMessageID(id):
+		return "display"
+	default:
+		return "legacy"
 	}
-	vb := strings.TrimSpace(storedCursor[0](replyToID))
-	if vb == "" || vb == replyToID || db.IsOutgoingPlaceholderID(vb) || db.IsOpaqueClientPlaceholderID(vb) {
-		return replyToID
+}
+
+// ResolveGoogleRPCID maps any stored message id to the id Google's RPCs
+// address (message.Vb). A stored cursor alias wins and skips the fetch.
+// Legacy ids and ids that are already the cursor are left unchanged.
+// A display id with no stored cursor is matched on one fetched page.
+// Placeholders are dropped without a fetch. A fetch error keeps the display id.
+func ResolveGoogleRPCID(logger zerolog.Logger, conversationID, anyID string, fetch func() ([]*gmproto.Message, error), storedCursor func(string) string) GoogleRPCID {
+	id := strings.TrimSpace(anyID)
+	out := GoogleRPCID{ID: id, Kind: GoogleMessageIDKind(id), Action: "unchanged"}
+	if id == "" {
+		return out
 	}
-	logger.Info().Str("conv_id", conversationID).Str("reply_adjust", "remapped_stored").Msg("Google reply target adjusted")
-	return vb
+	if out.Kind == "placeholder" {
+		out.ID = ""
+		out.Action = "dropped_placeholder"
+		logGoogleIDAdjust(logger, conversationID, out)
+		return out
+	}
+	if cursor := storedWireCursor(id, storedCursor); cursor != "" {
+		out.ID = cursor
+		out.Action = "remapped_stored"
+		logGoogleIDAdjust(logger, conversationID, out)
+		return out
+	}
+	if out.Kind != "display" || fetch == nil {
+		return out
+	}
+	page, err := fetch()
+	if err != nil {
+		logGoogleMessageRPC(logger, conversationID, out.Kind, "Google message lookup failed", err)
+		return out
+	}
+	adjusted, action := AdjustGoogleReplyTarget(page, id)
+	switch action {
+	case "remapped":
+		out.ID = adjusted
+		out.Action = "remapped_live"
+		logGoogleIDAdjust(logger, conversationID, out)
+	case "dropped_no_cursor":
+		out.ID = ""
+		out.Action = "dropped_no_cursor"
+		logGoogleIDAdjust(logger, conversationID, out)
+	default:
+		out.ID = adjusted
+		out.Action = action
+	}
+	return out
+}
+
+func storedWireCursor(id string, storedCursor func(string) string) string {
+	if storedCursor == nil {
+		return ""
+	}
+	cursor := strings.TrimSpace(storedCursor(id))
+	if cursor == "" || cursor == id || db.IsOutgoingPlaceholderID(cursor) || db.IsOpaqueClientPlaceholderID(cursor) {
+		return ""
+	}
+	return cursor
+}
+
+func logGoogleIDAdjust(logger zerolog.Logger, conversationID string, resolved GoogleRPCID) {
+	logger.Info().
+		Str("conv_id", strings.TrimSpace(conversationID)).
+		Str("id_kind", resolved.Kind).
+		Str("id_adjust", resolved.Action).
+		Msg("Google message id adjusted")
+}
+
+func logGoogleMessageRPC(logger zerolog.Logger, conversationID, idKind, message string, err error) {
+	if err == nil {
+		return
+	}
+	kind, httpStatus, gmType := GoogleRPCKind(err)
+	ev := logger.Warn().
+		Str("conv_id", strings.TrimSpace(conversationID)).
+		Str("id_kind", idKind).
+		Str("rpc_error", kind)
+	if httpStatus != 0 {
+		ev = ev.Int("http_status", httpStatus)
+	}
+	if gmType != 0 {
+		ev = ev.Int64("gm_error_type", gmType)
+	}
+	ev.Msg(message)
+}
+
+// LogGoogleReactionFailure records a reaction Google rejected or that failed
+// in transport. The log has the conversation id and the stored id's kind.
+func LogGoogleReactionFailure(logger zerolog.Logger, conversationID, idKind string, err error, rejected bool) {
+	if err != nil {
+		logGoogleMessageRPC(logger, conversationID, idKind, "Google reaction failed", err)
+		return
+	}
+	if !rejected {
+		return
+	}
+	logger.Warn().
+		Str("conv_id", strings.TrimSpace(conversationID)).
+		Str("id_kind", idKind).
+		Bool("rejected", true).
+		Msg("Google reaction failed")
+}
+
+// PrepareGoogleReplyID resolves a reply target. It is ResolveGoogleRPCID's
+// wire id: empty when the quote must be omitted.
+func PrepareGoogleReplyID(logger zerolog.Logger, conversationID, replyToID string, fetch func() ([]*gmproto.Message, error), storedCursor ...func(string) string) string {
+	var stored func(string) string
+	if len(storedCursor) > 0 {
+		stored = storedCursor[0]
+	}
+	return ResolveGoogleRPCID(logger, conversationID, replyToID, fetch, stored).ID
+}
+
+// ResolveGoogleMessageID resolves anyID with this app's stored cursors and,
+// for a display id that has none, one page from the live Google client.
+func (a *App) ResolveGoogleMessageID(conversationID, anyID string) GoogleRPCID {
+	if a == nil {
+		return ResolveGoogleRPCID(zerolog.Nop(), conversationID, anyID, nil, nil)
+	}
+	var fetch func() ([]*gmproto.Message, error)
+	if gm := a.getGMClient(); gm != nil {
+		fetch = func() ([]*gmproto.Message, error) {
+			resp, err := gm.FetchMessages(conversationID, GoogleReplyLookupCount, nil)
+			if err != nil {
+				return nil, err
+			}
+			if resp == nil {
+				return nil, nil
+			}
+			return resp.GetMessages(), nil
+		}
+	}
+	return ResolveGoogleRPCID(a.Logger, conversationID, anyID, fetch, a.storedGoogleCursor)
+}
+
+// SendGoogleReaction resolves messageID and sends the reaction. A rejected
+// response is an error. The log records the conversation id and id kind.
+func (a *App) SendGoogleReaction(conversationID, messageID, emoji, action string) error {
+	if a == nil {
+		return errors.New("not connected")
+	}
+	resolved := a.ResolveGoogleMessageID(conversationID, messageID)
+	if resolved.ID == "" {
+		return errors.New("message cannot be addressed on Google")
+	}
+	gm := a.getGMClient()
+	sender, ok := gm.(googleReactionSender)
+	if gm == nil || !ok {
+		return errors.New("not connected")
+	}
+	var sim *gmproto.SIMPayload
+	if conv, err := sender.GetConversation(conversationID); err == nil {
+		_, sim = ExtractSIMAndParticipant(conv)
+	}
+	payload := BuildReactionPayload(resolved.ID, emoji, action, sim)
+	resp, err := sender.SendReaction(payload)
+	if err != nil {
+		a.HandleGoogleAuthExpiredError(err)
+		LogGoogleReactionFailure(a.Logger, conversationID, resolved.Kind, err, false)
+		return err
+	}
+	if resp == nil || !resp.GetSuccess() {
+		LogGoogleReactionFailure(a.Logger, conversationID, resolved.Kind, nil, true)
+		return errors.New("Google Messages rejected the reaction")
+	}
+	return nil
+}
+
+type googleReactionSender interface {
+	GetConversation(conversationID string) (*gmproto.Conversation, error)
+	SendReaction(payload *gmproto.SendReactionRequest) (*gmproto.SendReactionResponse, error)
 }
 
 // PrepareGoogleReplyID resolves a reply target using the live Google client.
 func (a *App) PrepareGoogleReplyID(conversationID, replyToID string) string {
 	if a == nil {
-		return strings.TrimSpace(replyToID)
+		return ResolveGoogleRPCID(zerolog.Nop(), conversationID, replyToID, nil, nil).ID
 	}
-	gm := a.getGMClient()
-	return PrepareGoogleReplyID(a.Logger, conversationID, replyToID, func() ([]*gmproto.Message, error) {
-		if gm == nil {
-			return nil, errors.New("not connected")
-		}
-		resp, err := gm.FetchMessages(conversationID, GoogleReplyLookupCount, nil)
-		if err != nil {
-			return nil, err
-		}
-		return resp.GetMessages(), nil
-	}, a.storedGoogleCursor)
+	return a.ResolveGoogleMessageID(conversationID, replyToID).ID
 }
 
 func (a *App) storedGoogleCursor(id string) string {

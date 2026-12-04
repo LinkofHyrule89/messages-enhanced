@@ -92,14 +92,23 @@ func reactToMessageHandler(a *app.App) server.ToolHandlerFunc {
 				a.HandleGoogleAuthExpiredError(err)
 				return errorResult(fmt.Sprintf("get conversation: %v", err)), nil
 			}
+			resolved := a.ResolveGoogleMessageID(conversationID, messageID)
+			if resolved.ID == "" {
+				if resolved.Action == "dropped_placeholder" {
+					return errorResult("message " + messageID + " is still sending. Wait until the thread shows the delivered copy, then react to that message id."), nil
+				}
+				return errorResult("failed to send reaction"), nil
+			}
 			_, simPayload := app.ExtractSIMAndParticipant(gmConv)
-			payload := app.BuildReactionPayload(messageID, emoji, action, simPayload)
+			payload := app.BuildReactionPayload(resolved.ID, emoji, action, simPayload)
 			resp, err := sendGoogleReaction(a, payload)
 			if err != nil {
 				a.HandleGoogleAuthExpiredError(err)
+				app.LogGoogleReactionFailure(a.Logger, conversationID, resolved.Kind, err, false)
 				return errorResult(fmt.Sprintf("failed to send reaction: %v", err)), nil
 			}
-			if !resp.GetSuccess() {
+			if resp == nil || !resp.GetSuccess() {
+				app.LogGoogleReactionFailure(a.Logger, conversationID, resolved.Kind, nil, true)
 				return errorResult("failed to send reaction"), nil
 			}
 		default:

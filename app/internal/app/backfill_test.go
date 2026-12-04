@@ -51,11 +51,67 @@ type mockGMClient struct {
 	deleteFailure bool // respond Success=false
 	getOrCreateFn func(*gmproto.GetOrCreateConversationRequest) (*gmproto.GetOrCreateConversationResponse, error)
 
+	reactionCalls []string
+	reactionResp  *gmproto.SendReactionResponse
+	reactionErr   error
+	extraCalls    []mockExtraCall
+	extraErr      error
+	fetchAttempts int
+
 	updateConvCalls []*gmproto.UpdateConversationRequest
 	updateConvErr   error
 	updateConvFail  bool
 	phoneConvs      map[string]*gmproto.Conversation
 	markReadCalls   [][2]string
+}
+
+type mockExtraCall struct {
+	action, messageID, actionMessageID string
+}
+
+func (m *mockGMClient) SendReaction(payload *gmproto.SendReactionRequest) (*gmproto.SendReactionResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	id := ""
+	if payload != nil {
+		id = payload.GetMessageID()
+	}
+	m.reactionCalls = append(m.reactionCalls, id)
+	if m.reactionErr != nil {
+		return nil, m.reactionErr
+	}
+	if m.reactionResp != nil {
+		return m.reactionResp, nil
+	}
+	return &gmproto.SendReactionResponse{Success: true}, nil
+}
+
+func (m *mockGMClient) ResendMessage(messageID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.extraCalls = append(m.extraCalls, mockExtraCall{action: "resend", messageID: messageID})
+	return m.extraErr
+}
+
+func (m *mockGMClient) DownloadMessage(messageID string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.extraCalls = append(m.extraCalls, mockExtraCall{action: "download", messageID: messageID})
+	return m.extraErr
+}
+
+func (m *mockGMClient) GetFullSizeImage(messageID, actionMessageID string) (*gmproto.GetFullSizeImageResponse, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.extraCalls = append(m.extraCalls, mockExtraCall{action: "fullsize", messageID: messageID, actionMessageID: actionMessageID})
+	if m.extraErr != nil {
+		return nil, m.extraErr
+	}
+	return &gmproto.GetFullSizeImageResponse{}, nil
+}
+
+func (m *mockGMClient) ListTopContacts() (*gmproto.ListTopContactsResponse, error) {
+	return nil, nil
 }
 
 func (m *mockGMClient) MarkRead(conversationID, messageID string) error {
@@ -143,6 +199,7 @@ func (m *mockGMClient) ListConversationsWithCursor(count int, folder gmproto.Lis
 }
 
 func (m *mockGMClient) FetchMessages(conversationID string, count int64, cursor *gmproto.Cursor) (*gmproto.ListMessagesResponse, error) {
+	m.fetchAttempts++
 	if err, ok := m.fetchMsgErrors[conversationID]; ok && err != nil {
 		return nil, err
 	}

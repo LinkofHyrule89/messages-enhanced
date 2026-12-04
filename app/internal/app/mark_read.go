@@ -101,10 +101,8 @@ func (a *App) googleReadCursor(gm GMClient, conversationID, localGen string) (st
 			return "", "", err
 		}
 		logGoogleRPC(a.Logger, conversationID, "Google mark read lookup failed", err)
-		if vb := a.storedGoogleCursor(localGen); vb != "" {
-			return vb, "stored", nil
-		}
-		return localGen, "local", nil
+		id, source := a.fallbackReadCursor(conversationID, localGen)
+		return id, source, nil
 	}
 	page := []*gmproto.Message(nil)
 	if resp != nil {
@@ -117,10 +115,21 @@ func (a *App) googleReadCursor(gm GMClient, conversationID, localGen string) (st
 		a.Logger.Warn().Str("conv_id", conversationID).Msg("Google mark read skipped: no read cursor")
 		return "", "live", nil
 	}
-	if vb := a.storedGoogleCursor(localGen); vb != "" {
-		return vb, "stored", nil
+	id, source := a.fallbackReadCursor(conversationID, localGen)
+	return id, source, nil
+}
+
+// fallbackReadCursor uses a cursor saved with the row. It does not fetch
+// again. A display id with no stored cursor stays that stored id.
+func (a *App) fallbackReadCursor(conversationID, localGen string) (string, string) {
+	resolved := ResolveGoogleRPCID(a.Logger, conversationID, localGen, nil, a.storedGoogleCursor)
+	if resolved.ID == "" {
+		return "", "local"
 	}
-	return localGen, "local", nil
+	if resolved.Action == "remapped_stored" || resolved.Action == "remapped_live" {
+		return resolved.ID, "stored"
+	}
+	return resolved.ID, "local"
 }
 
 // latestGoogleMessageForRead picks the newest message (msgs newest first)

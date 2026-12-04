@@ -89,6 +89,91 @@ func TestAdjustGoogleReplyTargetRemapsDisplayID(t *testing.T) {
 	}
 }
 
+func TestResolveGoogleRPCIDTable(t *testing.T) {
+	page := []*gmproto.Message{{
+		MessageID: "202085",
+		AnotherMessageID: &gmproto.AnotherMessageID{
+			MessageID: "201111",
+			AnotherID: "MxDisplayExample",
+		},
+	}}
+	noCursor := []*gmproto.Message{{
+		AnotherMessageID: &gmproto.AnotherMessageID{AnotherID: "MxNoCursor"},
+	}}
+	tests := []struct {
+		name       string
+		id         string
+		stored     string
+		page       []*gmproto.Message
+		fetchErr   error
+		wantID     string
+		wantKind   string
+		wantAction string
+		wantFetch  bool
+	}{
+		{name: "legacy unchanged", id: "202085", wantID: "202085", wantKind: "legacy", wantAction: "unchanged"},
+		{name: "legacy stored cursor", id: "202085", stored: "vb-cursor", wantID: "vb-cursor", wantKind: "legacy", wantAction: "remapped_stored"},
+		{name: "already cursor", id: "201111", wantID: "201111", wantKind: "legacy", wantAction: "unchanged"},
+		{name: "display stored cursor", id: "MxDisplayExample", stored: "vb-cursor", wantID: "vb-cursor", wantKind: "display", wantAction: "remapped_stored"},
+		{name: "display live page", id: "MxDisplayExample", page: page, wantID: "201111", wantKind: "display", wantAction: "remapped_live", wantFetch: true},
+		{name: "display missing from page", id: "MxOther", page: page, wantID: "MxOther", wantKind: "display", wantAction: "unchanged", wantFetch: true},
+		{name: "display no cursor", id: "MxNoCursor", page: noCursor, wantID: "", wantKind: "display", wantAction: "dropped_no_cursor", wantFetch: true},
+		{name: "outgoing placeholder", id: "tmp_123", wantID: "", wantKind: "placeholder", wantAction: "dropped_placeholder"},
+		{name: "local placeholder", id: "tm-local", wantID: "", wantKind: "placeholder", wantAction: "dropped_placeholder"},
+		{name: "uuid placeholder", id: "ac451e41-1111-4111-8111-111111111111", wantID: "", wantKind: "placeholder", wantAction: "dropped_placeholder"},
+		{name: "fetch error keeps display", id: "MxDisplayExample", fetchErr: errors.New("offline"), wantID: "MxDisplayExample", wantKind: "display", wantAction: "unchanged", wantFetch: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			called := false
+			got := ResolveGoogleRPCID(zerolog.Nop(), "c1", tc.id, func() ([]*gmproto.Message, error) {
+				called = true
+				if tc.fetchErr != nil {
+					return nil, tc.fetchErr
+				}
+				return tc.page, nil
+			}, func(id string) string {
+				if id == tc.id {
+					return tc.stored
+				}
+				return ""
+			})
+			if got.ID != tc.wantID || got.Kind != tc.wantKind || got.Action != tc.wantAction || called != tc.wantFetch {
+				t.Fatalf("got %+v fetch %v, want id %q kind %q action %q fetch %v", got, called, tc.wantID, tc.wantKind, tc.wantAction, tc.wantFetch)
+			}
+		})
+	}
+}
+
+func TestResolveGoogleRPCIDDoesNotLogTheID(t *testing.T) {
+	var buf strings.Builder
+	logger := zerolog.New(&buf)
+	got := ResolveGoogleRPCID(logger, "c1", "MxDisplayExample", nil, func(string) string { return "vb-cursor" })
+	if got.ID != "vb-cursor" || got.Action != "remapped_stored" {
+		t.Fatalf("resolved = %+v", got)
+	}
+	line := buf.String()
+	if strings.Contains(line, "MxDisplayExample") || strings.Contains(line, "vb-cursor") {
+		t.Fatalf("log included an id: %s", line)
+	}
+	if !strings.Contains(line, `"id_kind":"display"`) || !strings.Contains(line, `"id_adjust":"remapped_stored"`) || !strings.Contains(line, `"conv_id":"c1"`) {
+		t.Fatalf("log = %s", line)
+	}
+}
+
+func TestLogGoogleReactionFailureOmitsID(t *testing.T) {
+	var buf strings.Builder
+	logger := zerolog.New(&buf)
+	LogGoogleReactionFailure(logger, "c1", "display", nil, true)
+	line := buf.String()
+	if strings.Contains(line, "Mx") || strings.Contains(line, "body") || strings.Contains(line, "+1") {
+		t.Fatalf("log included private data: %s", line)
+	}
+	if !strings.Contains(line, `"id_kind":"display"`) || !strings.Contains(line, `"rejected":true`) {
+		t.Fatalf("log = %s", line)
+	}
+}
+
 func TestPrepareGoogleReplyIDUsesStoredCursorForLegacyID(t *testing.T) {
 	got := PrepareGoogleReplyID(zerolog.Nop(), "c1", "202085", func() ([]*gmproto.Message, error) {
 		return nil, nil

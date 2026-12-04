@@ -202,7 +202,7 @@ func (a *Adapter) SendText(
 	participantID, sim := app.ExtractSIMAndParticipant(conversation)
 	replyToID := ""
 	if req.ReplyTo != nil {
-		replyToID = req.ReplyTo.RemoteID
+		replyToID = a.googleWireMessageID(req.Conversation.RemoteID, req.ReplyTo.RemoteID).ID
 	}
 	payload := app.BuildSendPayloadWithTmpID(
 		req.Conversation.RemoteID,
@@ -295,14 +295,22 @@ func (a *Adapter) SendReaction(
 		return bridge.SendResult{}, failure
 	}
 	_, sim := app.ExtractSIMAndParticipant(conversation)
+	resolved := a.googleWireMessageID(req.Conversation.RemoteID, req.Target.RemoteID)
+	if resolved.ID == "" {
+		return bridge.SendResult{}, preDispatchReactionError(
+			"google_reaction_unaddressable",
+			errors.New("Google reaction target has no read cursor"),
+		)
+	}
 	payload := app.BuildReactionPayload(
-		req.Target.RemoteID,
+		resolved.ID,
 		req.Emoji,
 		string(req.Action),
 		sim,
 	)
 	response, err := transport.SendReaction(payload)
 	if err != nil {
+		app.LogGoogleReactionFailure(a.host.Logger, req.Conversation.RemoteID, resolved.Kind, err, false)
 		failure := a.classifyReactionTransportError(
 			fmt.Errorf("send Google reaction: %w", err),
 			"google_reaction_send_failed",
@@ -314,6 +322,7 @@ func (a *Adapter) SendReaction(
 		// A rejected response proves the connection is healthy enough to
 		// respond; this must not touch the receive lifecycle. A nil response
 		// also has GetSuccess false and is equally safe to retry.
+		app.LogGoogleReactionFailure(a.host.Logger, req.Conversation.RemoteID, resolved.Kind, nil, true)
 		cause := errors.New("Google reaction send was rejected")
 		if response == nil {
 			cause = errors.New("send Google reaction: transport returned no response")
@@ -362,8 +371,14 @@ func (a *Adapter) MarkRead(ctx context.Context, req bridge.ReadReceiptRequest) e
 		)
 	}
 
-	messageID := req.Messages[len(req.Messages)-1].RemoteID
-	if err := transport.MarkRead(req.Conversation.RemoteID, messageID); err != nil {
+	resolved := a.googleWireMessageID(req.Conversation.RemoteID, req.Messages[len(req.Messages)-1].RemoteID)
+	if resolved.ID == "" {
+		return preDispatchReadError(
+			"google_mark_read_unaddressable",
+			errors.New("Google mark-read target has no read cursor"),
+		)
+	}
+	if err := transport.MarkRead(req.Conversation.RemoteID, resolved.ID); err != nil {
 		return a.classifyReadTransportError(
 			fmt.Errorf("mark Google conversation read: %w", err),
 			"google_mark_read_failed",
@@ -553,7 +568,7 @@ func (a *Adapter) SendMedia(
 	if caption := strings.TrimSpace(req.Caption); caption != "" {
 		replyToID := ""
 		if req.ReplyTo != nil {
-			replyToID = req.ReplyTo.RemoteID
+			replyToID = a.googleWireMessageID(req.Conversation.RemoteID, req.ReplyTo.RemoteID).ID
 		}
 		captionPayload := app.BuildSendPayloadWithTmpID(
 			req.Conversation.RemoteID,
@@ -634,6 +649,14 @@ func (a *Adapter) classifyTextTransportError(
 	failure.Dispatch = dispatch
 	a.reportIfAuthIndicting(failure)
 	return failure
+}
+
+func (a *Adapter) googleWireMessageID(conversationID, messageID string) app.GoogleRPCID {
+	if a == nil || a.host == nil {
+		id := strings.TrimSpace(messageID)
+		return app.GoogleRPCID{ID: id, Kind: app.GoogleMessageIDKind(id), Action: "unchanged"}
+	}
+	return a.host.ResolveGoogleMessageID(conversationID, messageID)
 }
 
 func notConnectedReactionError() bridge.OpError {
