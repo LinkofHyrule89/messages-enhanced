@@ -2561,7 +2561,7 @@
     badge.textContent = n > 99 ? "99+" : String(n); badge.hidden = !n;
     var car = document.documentElement.classList.contains("car");
     if (car) {
-      // Bottom-right, just above the quick replies / composer. Rects are
+      // Bottom-left of the thread, just above the quick replies / composer. Rects are
       // viewport px; style.bottom is CSS px, and Car Mode zoom (often 50%
       // on a landscape screen) makes those differ.
       var pane = b.offsetParent || box.parentNode;
