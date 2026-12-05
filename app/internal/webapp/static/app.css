@@ -1279,7 +1279,9 @@ html.desk .grok-choice { font-size: 15px; gap: 10px; padding: 4px 0; }
 html.desk .grok-choice input { width: 18px; height: 18px; }
 #grokTriggerRow.disabled { opacity: .5; }
 
-/* Go-to-newest FAB (Google Messages style). Car Mode: 64px; desktop/tablet: 48px. */
+/* Go-to-newest FAB (Google Messages style).
+   Base size is the pre-car value; desktop/tablet stays 48px.
+   Car Mode (below) is about 2× that: 128px circle, 64px icon, ≥88px tap target. */
 .jump-newest { position: absolute; right: 16px; z-index: 50; width: 64px; height: 64px; border: 0; border-radius: 50%;
   display: flex; align-items: center; justify-content: center; background: #e8eaed; color: #1a1c1f;
   box-shadow: 0 4px 14px rgba(0, 0, 0, .5); cursor: pointer; }
@@ -1290,6 +1292,14 @@ html.desk .grok-choice input { width: 18px; height: 18px; }
 .jump-badge[hidden] { display: none; }
 html.desk .jump-newest { width: 48px; height: 48px; }
 html.desk .jump-newest svg { width: 26px; height: 26px; }
+/* Car Mode only: bottom-right of the thread, clear of the screen edges.
+   env() is device px; --z is the page zoom, so divide (same as the desk insets).
+   Vertical place is set in app.js so it sits above the quick replies / composer. */
+html.car .jump-newest { left: auto; width: 128px; height: 128px; min-width: 88px; min-height: 88px;
+  right: calc(16px + env(safe-area-inset-right, 0px) / var(--z, 1)); }
+html.car .jump-newest svg { width: 64px; height: 64px; }
+html.car .jump-badge { top: -8px; right: -8px; min-width: 44px; height: 44px; padding: 0 12px; border-radius: 22px;
+  font-size: 26px; line-height: 44px; }
 .new-msg-pill { display: none !important; }
 
 /* @mentions */

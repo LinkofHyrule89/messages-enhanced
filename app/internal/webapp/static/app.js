@@ -2530,6 +2530,28 @@
     updateJumpBtn();
   }
   // "Go to newest" FAB (Google Messages style): shown when scrolled up more than ~a screen.
+  function pageZoom() {
+    var z = parseFloat(document.documentElement.style.zoom);
+    if (!(z > 0)) z = parseFloat(getComputedStyle(document.documentElement).zoom);
+    return z > 0 ? z : 1;
+  }
+  // Bottom safe-area inset in CSS px. env() is device px and the page zoom
+  // scales CSS px, so divide by zoom (same as the desk --sab rule).
+  var jumpSafeProbe = null, jumpSafeCache = { key: "", bottom: 0 };
+  function jumpSafeBottom() {
+    var z = pageZoom();
+    var key = z + ":" + window.innerWidth + "x" + window.innerHeight;
+    if (jumpSafeCache.key === key) return jumpSafeCache.bottom;
+    if (!jumpSafeProbe) {
+      jumpSafeProbe = document.createElement("div");
+      jumpSafeProbe.setAttribute("aria-hidden", "true");
+      jumpSafeProbe.style.cssText = "position:fixed;left:0;bottom:0;visibility:hidden;pointer-events:none;padding-bottom:env(safe-area-inset-bottom,0px);";
+      document.body.appendChild(jumpSafeProbe);
+    }
+    var px = parseFloat(getComputedStyle(jumpSafeProbe).paddingBottom) || 0;
+    jumpSafeCache = { key: key, bottom: px / z };
+    return jumpSafeCache.bottom;
+  }
   function updateJumpBtn() {
     var b = $("jumpNewest"), box = $("messages");
     if (!b || !box) return;
@@ -2537,11 +2559,26 @@
     var show = !!state.current && dist > 120;
     var n = scrollState.pill || 0, badge = $("jumpNewestBadge");
     badge.textContent = n > 99 ? "99+" : String(n); badge.hidden = !n;
+    var car = document.documentElement.classList.contains("car");
+    if (car) {
+      // Bottom-right, just above the quick replies / composer. Rects are
+      // viewport px; style.bottom is CSS px, and Car Mode zoom (often 50%
+      // on a landscape screen) makes those differ.
+      var pane = b.offsetParent || box.parentNode;
+      var z = pageZoom();
+      var dock = Math.max(0, (pane.getBoundingClientRect().bottom - box.getBoundingClientRect().bottom) / z);
+      var sab = jumpSafeBottom();
+      b.style.top = "auto";
+      b.style.bottom = Math.max(dock + 16, sab + 16) + "px";
+      b.hidden = !show;
+      return;
+    }
     // Sit 16px above the composer (tracks its height), inside the thread pane.
-    var pane = b.offsetParent || box.parentNode, comp = $("compose");
-    var paneTop = pane.getBoundingClientRect().top, bh = b.offsetHeight || 56;
+    var paneD = b.offsetParent || box.parentNode, comp = $("compose");
+    var paneTop = paneD.getBoundingClientRect().top, bh = b.offsetHeight || 56;
     var anchor = comp && comp.offsetHeight ? comp.getBoundingClientRect().top : box.getBoundingClientRect().bottom;
     b.hidden = false; bh = b.offsetHeight || bh;
+    b.style.bottom = "";
     b.style.top = Math.max(0, anchor - paneTop - bh - 16) + "px";
     b.hidden = !show;
   }
@@ -3135,6 +3172,7 @@
       box.appendChild(b);
     });
     box.hidden = !show;
+    updateJumpBtn();
   }
   function sendQuick(text) {
     text = String(text || "").trim();
@@ -6558,7 +6596,10 @@
     $("newMsgPill").addEventListener("click", jumpToNewest);
     $("jumpNewest").addEventListener("click", jumpToNewest);
     window.addEventListener("resize", updateJumpBtn, { passive: true });
-    if (window.ResizeObserver && $("compose")) new ResizeObserver(function () { updateJumpBtn(); }).observe($("compose"));
+    if (window.ResizeObserver) {
+      var jumpRO = new ResizeObserver(function () { updateJumpBtn(); });
+      ["compose", "quickReplies", "messages", "replyBar"].forEach(function (id) { if ($(id)) jumpRO.observe($(id)); });
+    }
     $("messages").addEventListener("scroll", function () {
       var box = $("messages");
       updateJumpBtn();
