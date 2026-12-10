@@ -2,7 +2,7 @@ import { createCipheriv, randomBytes } from "node:crypto";
 import { put } from "@vercel/blob";
 import { NextResponse } from "next/server";
 
-const allowedInterests = new Set(["", "mac-app", "whatsapp", "signal", "mcp", "general"]);
+const allowedInterests = new Set(["", "web", "whatsapp", "signal", "mcp", "general"]);
 
 function isValidEmail(value) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);

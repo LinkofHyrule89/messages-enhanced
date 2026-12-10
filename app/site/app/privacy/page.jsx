@@ -35,14 +35,14 @@ export default function PrivacyPage() {
           <h2>What data OpenMessage accesses</h2>
           <ul>
             <li>Your message history, conversations, media, and metadata for connected transports such as Google Messages, WhatsApp, and Signal.</li>
-            <li>Contact names, numbers, and optional local contact photos if you grant macOS Contacts access.</li>
+            <li>Contact names, numbers, and contact photos available from the connected messaging accounts.</li>
             <li>Local session credentials needed to keep Google Messages, WhatsApp, and Signal paired.</li>
             <li>Public URL metadata when link previews are enabled and a conversation contains a public link.</li>
           </ul>
 
           <h2>Where data is stored</h2>
           <ul>
-            <li><strong>Messages and contacts:</strong> local SQLite databases in the app&apos;s Application Support directory.</li>
+            <li><strong>Messages and contacts:</strong> local SQLite databases in the server data directory (<code>OPENMESSAGES_DATA_DIR</code>, or <code>~/.local/share/openmessage</code>).</li>
             <li><strong>Transport sessions:</strong> local session files and local bridge stores used for reconnecting paired services.</li>
             <li><strong>Media and previews:</strong> cached locally when downloaded or derived on your machine.</li>
           </ul>

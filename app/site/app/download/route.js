@@ -13,7 +13,7 @@ function normalizeValue(value, fallback) {
 export async function GET(request) {
   const url = new URL(request.url);
   const source = normalizeValue(url.searchParams.get("source"), "site");
-  const platform = normalizeValue(url.searchParams.get("platform"), "macos-dmg");
+  const platform = normalizeValue(url.searchParams.get("platform"), "release");
   const referrer = request.headers.get("referer") || "";
 
   await trackGoogleAnalyticsEvent({
@@ -22,7 +22,7 @@ export async function GET(request) {
     params: {
       download_source: source,
       download_platform: platform,
-      download_target: "github_release_dmg",
+      download_target: "github_releases",
       referrer_url: referrer
     }
   });

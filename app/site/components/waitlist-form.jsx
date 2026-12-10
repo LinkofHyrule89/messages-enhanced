@@ -4,7 +4,7 @@ import { useState } from "react";
 
 const interestOptions = [
   { value: "", label: "What are you interested in? (optional)" },
-  { value: "mac-app", label: "Mac app" },
+  { value: "web", label: "Web app" },
   { value: "whatsapp", label: "WhatsApp" },
   { value: "signal", label: "Signal" },
   { value: "mcp", label: "MCP" },

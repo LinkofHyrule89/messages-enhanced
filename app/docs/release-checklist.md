@@ -1,6 +1,6 @@
 # OpenMessage Release Checklist
 
-Use this before shipping a TestFlight/App Store build, public website update, or signed macOS release.
+Use this before shipping a server release or a public website update.
 
 ## 1. Worktree And Privacy Preflight
 
@@ -13,7 +13,7 @@ Use this before shipping a TestFlight/App Store build, public website update, or
 
 - Run `go test ./internal/web ./internal/client ./internal/db ./internal/app`.
 - Run `npm run test:e2e`.
-- Run the macOS app from a clean start and confirm the backend stays alive for at least a basic send/receive session.
+- Start the server from a clean data directory and confirm it stays up for a basic send/receive session.
 - If publishing the website, run the site build and verify the production route before promotion.
 
 ## 3. Messaging Dogfood Matrix
@@ -31,12 +31,11 @@ Use this before shipping a TestFlight/App Store build, public website update, or
 - Attach diagnostics to issues when investigating crashes, backend exits, dropped connections, stale media, or missing notifications.
 - Do not paste message bodies, contact exports, or database dumps into public issues.
 
-## 5. Website And Storefront
+## 5. Website
 
 - Update website copy when launch-quality platform support changes.
 - Regenerate screenshots from sanitized demo data only.
 - Verify `openmessage.ai` and any deep links return 200 before announcing.
-- Confirm the App Store/TestFlight notes match the shipped platform support.
 
 ## 6. Release Gate
 

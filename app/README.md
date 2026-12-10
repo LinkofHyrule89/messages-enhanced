@@ -1,17 +1,17 @@
 # OpenMessage
 
-OpenMessage is a local-first messaging workspace for Google Messages, WhatsApp, and Signal. Use it from the native macOS app, the localhost web UI, or any MCP-compatible client.
+OpenMessage is a local-first messaging workspace for Google Messages, WhatsApp, and Signal. Use it from the localhost web UI or any MCP-compatible client.
 
 Built on [mautrix/gmessages](https://github.com/mautrix/gmessages) (libgm) for the Google Messages protocol and [mcp-go](https://github.com/mark3labs/mcp-go) for the MCP server.
 
 ## What it does
 
-- **Google Messages for Mac** — pair your Android phone and read/send SMS + RCS locally
+- **Google Messages** — pair your Android phone and read/send SMS + RCS locally
 - **Live WhatsApp support** — link WhatsApp as a live companion device on your machine
 - **Live Signal support** — link Signal locally and keep its threads in the same inbox
 - **One local inbox** — search, route-aware threads, favorites, media, reactions, drafts, scheduled sends, and grouped contacts
 - **Rich compose** — text, media, GIFs, drag/drop attachments, link previews, replies, forwards, and browser-side queued sends while a route reconnects
-- **macOS app + PWA web UI** — native wrapper with notifications and contact photos, plus an installable localhost UI
+- **PWA web UI** — installable localhost UI with notifications and contact photos
 - **MCP-ready** — expose the same local inbox to Claude Code and other MCP clients over stdio, Streamable HTTP, or SSE
 
 ## Quick start
@@ -120,7 +120,7 @@ To let a client connect over HTTP, start OpenMessage with `--mcp-sse` (or `--web
 - **Contact workspace** — grouped people across routes, contact metadata, tags, reach-out cadence, and relationship summaries
 - **Google repair flows** — detects expired Google cookies, stuck sessions, and dead credentials, then offers guided reconnect or re-pair flows
 - **Desktop notifications** — native macOS notifications for fresh inbound messages
-- **Web UI + macOS app** — real-time conversation view at localhost:7007 and a native wrapper
+- **Web UI** — real-time conversation view at localhost:7007
 - **MCP tools** — conversation lookup, route-aware text/media/reaction sends, media download, import helpers, and story/viz tools
 - **Local storage** — SQLite database, your data stays on your machine
 
@@ -181,17 +181,6 @@ The web UI runs at `http://localhost:7007` when the server is started. It provid
 - Google reconnect, cookie-expiry, and re-pair affordances
 - Live typing indicators, read-state rendering, and notifications
 
-## Native macOS app
-
-The repo also includes a native Swift wrapper around the same local backend:
-
-- embedded local OpenMessage backend
-- native notifications
-- contact photos
-- the same Google Messages, WhatsApp, and Signal pairing/runtime model as the web UI
-
-The macOS app target lives under `OpenMessage/`.
-
 ## Configuration
 
 | Env var | Default | Purpose |
@@ -205,7 +194,7 @@ The macOS app target lives under `OpenMessage/`.
 | `OPENMESSAGES_BACKFILL_DISCOVER_ORPHANS` | `0` | Opt in to deep backfill's Phase C (contact-based orphan discovery). **Off by default** because it creates an empty SMS thread on your phone for each contact without prior message history. Enable with `1`/`true`/`yes`/`on` only if you understand the side effect. |
 | `OPENMESSAGES_KLIPY_API_KEY` | unset | Optional Klipy API key for the web compose GIF picker. GIF search is unavailable until this is set. `KLIPY_API_KEY` is also accepted as a fallback. |
 | `OPENMESSAGE_COOKIE_REFRESH_SCRIPT` | unset | Optional command run before reconnect when Google session cookies expire. If unset, OpenMessage backs off and prompts for manual re-pair instead of hammering Google's auth endpoint. |
-| `OPENMESSAGES_MACOS_NOTIFICATIONS` | interactive macOS `serve` sessions only | Enable/disable native macOS notifications for fresh inbound live messages (`1`/`0`). Click-through opens the matching thread when `terminal-notifier` is available. The macOS app sets this to `0` and posts its own notifications (with tap-to-open and active-thread suppression) instead. |
+| `OPENMESSAGES_MACOS_NOTIFICATIONS` | interactive macOS `serve` sessions only | Enable/disable native macOS notifications for fresh inbound live messages (`1`/`0`). Click-through opens the matching thread when `terminal-notifier` is available. |
 | `OPENMESSAGES_SIGNAL_TMP_SWEEP` | enabled | Set to `0` to disable the cleanup of stale signal-cli temp directories (the app-owned run dirs plus `libsignal*` dirs older than 24h that pre-v0.2.10 builds leaked into the system temp dir — see #27). |
 | `OPENMESSAGES_SIGNAL_CLI` | auto-detected `signal-cli` | Optional path to a specific `signal-cli` binary. |
 | `OPENMESSAGES_GOOGLE_AVATAR_SYNC` | enabled | Set to `0` to disable Google contact avatar sync. The older singular `OPENMESSAGE_GOOGLE_AVATAR_SYNC` name is also accepted. |
@@ -237,7 +226,7 @@ The web compose GIF picker uses Klipy search. To enable it:
 
 OpenMessage does not include a bundled GIF provider key. Without `OPENMESSAGES_KLIPY_API_KEY`, GIF search endpoints return a setup error and the rest of messaging continues to work normally.
 
-If you launch OpenMessage from the macOS app, launchd, systemd, or another supervisor, configure the environment there too; exporting the key in a shell only affects `serve` processes started from that shell.
+If you launch OpenMessage from launchd, systemd, or another supervisor, configure the environment there too; exporting the key in a shell only affects `serve` processes started from that shell.
 
 ## Architecture
 
@@ -246,7 +235,7 @@ If you launch OpenMessage from the macOS app, launchd, systemd, or another super
 - **signal-cli** powers the local Signal linked-device bridge, message sync, media, and reactions
 - **SQLite** (WAL mode, pure Go) stores messages, conversations, and contacts locally
 - Real-time events from the phone are written to SQLite as they arrive
-- The native macOS app and the localhost web UI run against the same local backend
+- The localhost web UI runs against the local backend
 - WhatsApp Desktop import remains as a fallback/repair path when the live bridge is not active
 - Signal Desktop history can be imported into the same local store for backfill and repair workflows
 - On first run, a deep backfill fetches full SMS/RCS history in the background; later runs do a lighter incremental sync by default

@@ -38,7 +38,7 @@ export function SiteHeader({ compact = false, overlay = false }) {
             href={buildDownloadUrl("site_header")}
             className={`inline-flex items-center justify-center rounded-full border border-[var(--border-strong)] ${overlay ? "bg-[color:rgba(8,13,24,0.58)] text-[var(--text-primary)] backdrop-blur-xl hover:bg-[color:rgba(14,22,37,0.78)]" : "bg-[var(--accent)] text-[var(--bg-deep)]"} px-4 py-2 text-sm font-medium transition-transform hover:-translate-y-0.5 ${downloadMinWidthClassName}`}
           >
-            Download
+            Releases
           </a>
         </div>
       </div>
