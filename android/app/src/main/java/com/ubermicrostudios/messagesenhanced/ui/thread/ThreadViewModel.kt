@@ -25,7 +25,6 @@ import com.ubermicrostudios.messagesenhanced.data.model.ConversationDto
 import com.ubermicrostudios.messagesenhanced.util.MessageActions
 import com.ubermicrostudios.messagesenhanced.util.Participants
 import com.ubermicrostudios.messagesenhanced.util.ReplyTexts
-import com.ubermicrostudios.messagesenhanced.util.formatPhoneForDisplay
 import com.ubermicrostudios.messagesenhanced.util.SwipeMath
 import com.ubermicrostudios.messagesenhanced.util.ThemeColors
 import com.ubermicrostudios.messagesenhanced.util.Drafts
@@ -65,7 +64,8 @@ data class ThreadUiState(
     val loading: Boolean = false,
     val error: String? = null,
     val notificationMode: String = "all",
-    val typingLabel: String = "",
+    /** Raw typer names from [TypingTracker]. Blank entries still mean someone is typing. */
+    val typingNames: List<String> = emptyList(),
     val encryption: ConversationEncryption = ConversationEncryption(),
     val protocol: String = "",
     val displayProtocol: String = "",
@@ -203,7 +203,7 @@ class ThreadViewModel @Inject constructor(
                 draft = if (changed) drafts.get(conversationId) else it.draft,
                 reply = if (changed) null else it.reply,
                 error = null,
-                typingLabel = if (changed) "" else it.typingLabel,
+                typingNames = if (changed) emptyList() else it.typingNames,
                 encryption = if (changed) ConversationEncryption() else it.encryption,
                 protocol = if (changed) "" else it.protocol,
                 displayProtocol = displayProtocol.ifBlank { if (changed) "" else it.displayProtocol },
@@ -1007,8 +1007,8 @@ class ThreadViewModel @Inject constructor(
         typingJob = viewModelScope.launch {
             typing.names.collect { map ->
                 if (_state.value.conversationId != id) return@collect
-                val label = TypingTracker.labelFor(map[id].orEmpty().map { formatPhoneForDisplay(it) }, isGroup)
-                _state.update { it.copy(typingLabel = label) }
+                val names = map[id].orEmpty()
+                _state.update { it.copy(typingNames = names) }
             }
         }
     }

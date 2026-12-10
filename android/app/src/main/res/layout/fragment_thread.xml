@@ -267,15 +267,6 @@
             android:textColor="@color/danger"
             android:visibility="gone" />
 
-        <TextView
-            android:id="@+id/typing"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:paddingBottom="4dp"
-            android:textColor="@color/accent"
-            android:textSize="13sp"
-            android:visibility="gone" />
-
         <LinearLayout
             android:id="@+id/reply_bar"
             android:layout_width="match_parent"
@@ -521,6 +512,58 @@
                 android:enabled="false"
                 android:src="@drawable/ic_send" />
         </LinearLayout>
+    </LinearLayout>
+
+    <!-- Same left inset as an incoming avatar (list padding + row margin), on the wallpaper, no bubble. -->
+    <LinearLayout
+        android:id="@+id/typing"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|start"
+        android:layout_marginStart="@dimen/incoming_avatar_inset"
+        android:accessibilityLiveRegion="polite"
+        android:clipChildren="false"
+        android:contentDescription="@string/typing_someone"
+        android:focusable="true"
+        android:gravity="center_vertical"
+        android:importantForAccessibility="yes"
+        android:orientation="horizontal"
+        android:visibility="gone">
+
+        <FrameLayout
+            android:id="@+id/typing_avatar_box"
+            android:layout_width="@dimen/incoming_avatar_size"
+            android:layout_height="@dimen/incoming_avatar_size"
+            android:importantForAccessibility="noHideDescendants">
+
+            <TextView
+                android:id="@+id/typing_avatar"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:background="@drawable/bg_sender_avatar"
+                android:gravity="center"
+                android:importantForAccessibility="no"
+                android:textColor="#FFFFFF"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+
+            <com.google.android.material.imageview.ShapeableImageView
+                android:id="@+id/typing_avatar_photo"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:contentDescription="@null"
+                android:importantForAccessibility="no"
+                android:scaleType="centerCrop"
+                android:visibility="gone"
+                app:shapeAppearanceOverlay="@style/ShapeAppearance.MessagesEnhanced.Circle" />
+        </FrameLayout>
+
+        <com.ubermicrostudios.messagesenhanced.ui.thread.TypingDotsView
+            android:id="@+id/typing_dots"
+            android:layout_width="wrap_content"
+            android:layout_height="@dimen/incoming_avatar_size"
+            android:layout_marginStart="@dimen/incoming_avatar_gap"
+            android:importantForAccessibility="no" />
     </LinearLayout>
 
     <FrameLayout

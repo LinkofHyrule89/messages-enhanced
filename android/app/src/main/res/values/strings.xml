@@ -13,6 +13,12 @@
     <string name="empty_messages">No messages yet</string>
     <string name="thread_title">Thread</string>
     <string name="composer_hint">Message</string>
+    <string name="typing_named">%1$s is typing</string>
+    <string name="typing_someone">Someone is typing</string>
+    <plurals name="typing_and_more">
+        <item quantity="one">%1$s and %2$d other are typing</item>
+        <item quantity="other">%1$s and %2$d others are typing</item>
+    </plurals>
     <string name="composer_hint_rcs">RCS message</string>
     <string name="composer_hint_sms">Text message</string>
     <string name="e2ee">Encrypted</string>

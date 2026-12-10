@@ -27,6 +27,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
 import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.os.bundleOf
 import androidx.core.view.ViewCompat
@@ -60,7 +61,9 @@ import com.ubermicrostudios.messagesenhanced.ui.conversations.AvatarTarget
 import com.ubermicrostudios.messagesenhanced.ui.settings.SettingsActivity
 import com.ubermicrostudios.messagesenhanced.data.model.MessageDto
 import com.ubermicrostudios.messagesenhanced.databinding.ItemAttachChipBinding
+import com.ubermicrostudios.messagesenhanced.util.CircleAvatars
 import com.ubermicrostudios.messagesenhanced.util.ComposerPaste
+import com.ubermicrostudios.messagesenhanced.util.TypingIndicator
 import com.ubermicrostudios.messagesenhanced.util.ComposerPlan
 import com.ubermicrostudios.messagesenhanced.util.EmojiCatalog
 import com.ubermicrostudios.messagesenhanced.util.Encryption
@@ -140,6 +143,7 @@ class ThreadFragment : Fragment() {
     private var messageSignature = ""
     private var shownReplyId: String? = null
     private var stickToBottom = false
+    private var typingAvatarKey: String? = null
     private var messageScrollRestored = false
 
     override fun onCreateView(inflater: LayoutInflater, container: ViewGroup?, savedInstanceState: Bundle?): View {
@@ -174,6 +178,16 @@ class ThreadFragment : Fragment() {
                 if (last >= 0) binding.messages.scrollToPosition(last)
             }
         }
+        binding.typing.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            val grew = bottom - top > oldBottom - oldTop
+            val near = grew && isNearBottom()
+            updateListPadding()
+            if (near && ::adapter.isInitialized) {
+                val last = adapter.itemCount - 1
+                if (last >= 0) binding.messages.scrollToPosition(last)
+            }
+        }
+        ViewCompat.setScreenReaderFocusable(binding.typing, true)
 
         val muted = ColorStateList.valueOf(requireContext().getColor(R.color.muted))
         val ink = ColorStateList.valueOf(requireContext().getColor(R.color.text))
@@ -420,8 +434,7 @@ class ThreadFragment : Fragment() {
         binding.send.isEnabled = canSend
         renderPending(state.pending)
         paintSend(canSend)
-        binding.typing.isVisible = state.typingLabel.isNotBlank()
-        binding.typing.text = state.typingLabel
+        renderTyping(state)
         val isMuted = state.notificationMode == "muted"
         binding.muteToggle.setImageResource(if (isMuted) R.drawable.ic_bell_off else R.drawable.ic_bell)
         binding.muteToggle.contentDescription = getString(if (isMuted) R.string.menu_unmute else R.string.menu_mute)
@@ -734,14 +747,82 @@ class ThreadFragment : Fragment() {
 
     private fun updateListPadding() {
         val current = _binding ?: return
-        current.jumpNewest.translationY = -current.composerDock.height.toFloat()
+        val dock = current.composerDock.height
+        val typing = if (current.typing.isVisible) current.typing.height else 0
+        current.typing.translationY = -dock.toFloat()
+        current.jumpNewest.translationY = -(dock + typing).toFloat()
         val top = if (current.selectBar.isVisible) current.selectBar.height else current.header.height
         current.messages.setPadding(
             current.messages.paddingLeft,
             top,
             current.messages.paddingRight,
-            current.composerDock.height,
+            dock + typing,
         )
+    }
+
+    private fun renderTyping(state: ThreadUiState) {
+        val names = state.typingNames
+        val show = names.isNotEmpty()
+        if (!show) {
+            if (binding.typing.isVisible || typingAvatarKey != null) {
+                typingAvatarKey = null
+                binding.typingAvatarPhoto.dispose()
+                binding.typingAvatarPhoto.setImageDrawable(null)
+                binding.typingAvatarPhoto.isVisible = false
+            }
+            binding.typing.isVisible = false
+            return
+        }
+        binding.typing.translationY = -binding.composerDock.height.toFloat()
+        val description = typingDescription(state)
+        if (binding.typing.contentDescription?.toString() != description) {
+            binding.typing.contentDescription = description
+        }
+        binding.typing.isVisible = true
+        bindTypingAvatar(state, TypingIndicator.subject(snapshot(state), viewModel.baseUrl.origin(), names))
+    }
+
+    private fun typingDescription(state: ThreadUiState): String {
+        val spoken = state.typingNames.map { formatPhoneForDisplay(it) }
+        return when (val who = TypingIndicator.announcement(spoken, state.isGroup, state.title)) {
+            is TypingIndicator.Announcement.Named -> getString(R.string.typing_named, who.name)
+            is TypingIndicator.Announcement.NamedAndMore ->
+                resources.getQuantityString(R.plurals.typing_and_more, who.more, who.name, who.more)
+            TypingIndicator.Announcement.Someone -> getString(R.string.typing_someone)
+        }
+    }
+
+    private fun bindTypingAvatar(state: ThreadUiState, subject: TypingIndicator.Subject) {
+        val key = listOf(
+            state.conversationId,
+            subject.displayName,
+            subject.initials,
+            subject.color.toString(),
+            subject.avatarUrl.orEmpty(),
+        ).joinToString("|")
+        if (key == typingAvatarKey) return
+        typingAvatarKey = key
+        val avatar = binding.typingAvatar
+        val photo = binding.typingAvatarPhoto
+        avatar.text = subject.initials
+        val bg = ContextCompat.getDrawable(avatar.context, R.drawable.bg_sender_avatar)?.mutate()
+        bg?.setTint(subject.color)
+        avatar.background = bg
+        photo.dispose()
+        photo.setImageDrawable(null)
+        val url = subject.avatarUrl
+        if (url.isNullOrBlank()) {
+            photo.isVisible = false
+            return
+        }
+        CircleAvatars.clip(photo)
+        photo.isVisible = true
+        photo.load(url) {
+            circleAvatar(url)
+            listener(onError = { _, _ ->
+                if (typingAvatarKey == key) photo.isVisible = false
+            })
+        }
     }
 
     private fun renderSelection(state: ThreadUiState) {
