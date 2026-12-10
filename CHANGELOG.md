@@ -1,5 +1,9 @@
 # Changelog
 
+## android-v0.8.8
+
+- Android: typing indicator now shows the contact's photo with animated dots. versionCode 50.
+
 ## android-v0.8.7
 
 - Android: the message box stays open while a text is still sending, so the next one can be typed and sent right away. The keyboard stays up. Each text keeps its own Sending or Not sent state, in the order they were sent. Text typed during a send stays in the box. versionCode 49.
