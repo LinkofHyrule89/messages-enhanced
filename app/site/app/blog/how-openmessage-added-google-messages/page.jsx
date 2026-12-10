@@ -30,7 +30,7 @@ export default function GoogleMessagesPostPage() {
           <p>
             OpenMessage did not start as a generic chat shell. It started from one concrete
             question: what would it look like if your own phone-backed messages were available
-            in a local desktop app and in MCP, without turning into a hosted messaging service?
+            in a local app and in MCP, without turning into a hosted messaging service?
             Google Messages was the first route that made that idea tractable.
           </p>
 
@@ -80,13 +80,13 @@ export default function GoogleMessagesPostPage() {
             The first version of a route is never the hard part. The hard part is everything
             that happens after the happy path: reconnects, stale sessions, duplicate optimistic
             sends, missed listener windows, deep backfills, UI invalidation drops, and all the
-            ways a desktop app can make the user think a message sent when it did not.
+            ways a client can make the user think a message sent when it did not.
           </p>
           <p>
             A large amount of OpenMessage&rsquo;s recent hardening work came directly from making
             Google Messages trustworthy as a real daily driver rather than a demo. That includes
             stricter send-path error handling, better reconnect behavior, catch-up sync after
-            interruptions, browser and macOS notification fixes, and regression coverage around
+            interruptions, browser notification fixes, and regression coverage around
             the thread UI.
           </p>
 
@@ -95,7 +95,7 @@ export default function GoogleMessagesPostPage() {
             One of the points of OpenMessage is that the assistant is not operating on a fake
             export or a second cloud mirror. The same local backend that pairs Google Messages
             also exposes the MCP surface. So when Claude searches, drafts, or sends, it is doing
-            that against the same local state you see in the desktop app.
+            that against the same local state you see in the web app.
           </p>
 
           <h2>What Google Messages support means now</h2>

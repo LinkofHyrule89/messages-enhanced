@@ -52,9 +52,7 @@ export default function WhatsAppPostPage() {
           <h2>The actual shape of the system</h2>
           <p>
             The runtime is still local-first. A Go backend owns the message store, transport
-            sessions, search, and MCP surface. The macOS wrapper is mostly there to package the
-            local runtime cleanly with desktop integration like notifications and contact
-            access.
+            sessions, search, and MCP surface, and serves the local web UI.
           </p>
           <p>
             WhatsApp support plugs into that same backend as a live bridge. In practical terms:
@@ -62,13 +60,13 @@ export default function WhatsAppPostPage() {
           <ul>
             <li>A linked-device WhatsApp session is paired on the local machine.</li>
             <li>Inbound events normalize into the same local conversation and message schema as other routes.</li>
-            <li>The web UI and native wrapper update from the same invalidation stream.</li>
+            <li>The web UI updates from the same invalidation stream.</li>
             <li>MCP clients connect to the same local state, not a second AI-only cache.</li>
           </ul>
 
           <h2>What &ldquo;local-first&rdquo; means here</h2>
           <p>
-            OpenMessage is not trying to become a hosted messaging relay. The desktop app, the
+            OpenMessage is not trying to become a hosted messaging relay. The local server, the
             search index, the diagnostics, and the transport sessions are designed to live on
             the user&rsquo;s machine. That matters both for privacy and for product feel. The app
             can be responsive because the source of truth is close to the UI.
@@ -77,7 +75,7 @@ export default function WhatsAppPostPage() {
           <h2>What shipped with WhatsApp</h2>
           <p>
             The first bar was not just text send and receive. WhatsApp support only felt worth
-            shipping once it handled the parts that make a route feel real inside a desktop
+            shipping once it handled the parts that make a route feel real inside a local
             workspace:
           </p>
           <ul>

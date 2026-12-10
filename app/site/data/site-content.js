@@ -1,12 +1,12 @@
 export const siteUrl = "https://openmessage.ai";
 export const releaseDownloadUrl =
-  "https://github.com/MaxGhenis/openmessage/releases/latest/download/OpenMessage.dmg";
+  "https://github.com/MaxGhenis/openmessage/releases";
 export const downloadUrl = `${siteUrl}/download`;
 export const repoUrl = "https://github.com/MaxGhenis/openmessage";
 export const mcpSseUrl = "http://127.0.0.1:7007/mcp/sse";
 export const claudeMcpCommand = `claude mcp add -s user --transport sse openmessage ${mcpSseUrl}`;
 
-export function buildDownloadUrl(source = "site", platform = "macos-dmg") {
+export function buildDownloadUrl(source = "site", platform = "release") {
   const params = new URLSearchParams({
     platform
   });
@@ -54,7 +54,7 @@ export const workflowSteps = [
 export const howItWorksPoints = [
   {
     title: "Local connections",
-    body: "Google Messages, WhatsApp, and Signal each pair directly to your Mac. Messages, media, and read state sync locally — no hosted relay."
+    body: "Google Messages, WhatsApp, and Signal each pair directly on your computer. Messages, media, and read state sync locally — no hosted relay."
   },
   {
     title: "Shared inbox",
@@ -70,7 +70,7 @@ export const faqItems = [
   {
     question: "How does WhatsApp work?",
     answer:
-      "OpenMessage links as a companion device on your Mac, the same way WhatsApp Web does. Messages, media, and receipts sync locally into the same inbox as your other platforms."
+      "OpenMessage links as a companion device on your computer, the same way WhatsApp Web does. Messages, media, and receipts sync locally into the same inbox as your other platforms."
   },
   {
     question: "What platforms are supported?",
@@ -108,29 +108,9 @@ export const blogPosts = [
 
 export const setupColumns = [
   {
-    title: "macOS app",
-    eyebrow: "Fastest path",
-    body: "Use the native Swift wrapper with notifications, contact photos, and an embedded local backend that already handles Google Messages, WhatsApp, and Signal.",
-    bullets: [
-      "Download the latest DMG and drag OpenMessage to Applications.",
-      "Pair Google Messages from the in-app setup flow.",
-      "Add WhatsApp and Signal from the same Platforms surface."
-    ],
-    commands: [
-      {
-        label: "Download",
-        code: downloadUrl
-      },
-      {
-        label: "Claude Code MCP",
-        code: claudeMcpCommand
-      }
-    ]
-  },
-  {
     title: "CLI and local web app",
-    eyebrow: "Any platform",
-    body: "Run the Go binary directly if you want the same local web UI, MCP server, and pairing flow without the native wrapper.",
+    eyebrow: "Run it locally",
+    body: "Run the Go binary for the local web UI, MCP server, and pairing flow.",
     bullets: [
       "Install the release binary for your platform or build from source.",
       "Pair with your phone using the local pairing command.",

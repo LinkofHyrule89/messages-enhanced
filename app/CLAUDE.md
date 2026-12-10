@@ -15,9 +15,6 @@ Local-first universal message database with built-in MCP server. Ingests message
 │   ├── tools/        MCP tools (24 tools)
 │   ├── viz/          Relationship visualization renderer (self-contained HTML)
 │   └── web/          HTTP API + embedded React UI
-├── macos/            Swift macOS app wrapper
-│   ├── OpenMessage/  Swift package (BackendManager, PairingView, etc.)
-│   └── build.sh      Builds universal binary + .app + .dmg
 ├── site/             Static website (deployed to openmessage.ai)
 └── vercel.json       Vercel config (root — NOT site/vercel.json)
 ```
@@ -28,17 +25,17 @@ If you are debugging a real user's install — sends failing, re-pairing, readin
 their actual messages — read **[docs/agent-runbook.md](docs/agent-runbook.md)**
 before touching anything. The traps that cost the most:
 
-- **Two data dirs, not one.** The macOS app's live store is
-  `~/Library/Application Support/OpenMessage/` (set via `OPENMESSAGES_DATA_DIR`).
-  The CLI default (`~/.local/share/openmessage/`) is a **separate, usually
-  stale** store. Point CLI tools at the app dir for live data.
+- **One data dir.** The server and CLI use `OPENMESSAGES_DATA_DIR`, or
+  `~/.local/share/openmessage/` when it is unset. An old desktop-app install
+  may still have its store in `~/Library/Application Support/OpenMessage/`;
+  point `OPENMESSAGES_DATA_DIR` there if that is the live data. The server
+  does not copy `session.json` between directories.
 - **Read live messages via the HTTP API** (`/api/conversations/<id>/messages`,
-  `/api/search`, `/api/status`) — the app holds the WAL'd DB, so a direct
+  `/api/search`, `/api/status`) — the server holds the WAL'd DB, so a direct
   `sqlite3` reader hits "unable to open database file (14)".
 - **Re-pairing Google Messages:** QR is dead; use Google Account pairing via the
-  cookie method; clear `session.json` from **both** data dirs to reach the
-  pairing screen; don't over-reconnect (it throttles the account). Full recipe
-  in the runbook.
+  cookie method; clear `session.json` from the data directory the server uses;
+  don't over-reconnect (it throttles the account). Full recipe in the runbook.
 
 ## Local CLI (read-only, no transports)
 
@@ -141,7 +138,7 @@ Messages and conversations have `source_platform` (sms/gchat/imessage/whatsapp/s
 
 **CRITICAL: Always deploy from the repo root**, not from `~` or any other directory. The `.vercel/project.json` links to the correct project/scope.
 
-**Config lives at root `vercel.json`**, not `site/vercel.json`. The root config sets `outputDirectory: "site"` and `cleanUrls: true`. A `.vercelignore` excludes Go/Swift build artifacts.
+**Config lives at root `vercel.json`**, not `site/vercel.json`. The root config sets `outputDirectory: "site"` and `cleanUrls: true`. A `.vercelignore` excludes Go build artifacts.
 
 **Scope: `max-ghenis-projects`** (personal account, NOT PolicyEngine).
 
@@ -157,45 +154,16 @@ curl -s -o /dev/null -w "%{http_code}" https://openmessage.ai
 
 **Domains:** `openmessage.ai` (primary) and `openmessages.ai` (alias), both on Cloudflare DNS → 76.76.21.21.
 
-## Building the macOS app
-
-```bash
-./macos/build.sh
-```
-
-This builds: Go universal binary (arm64+amd64) → Swift app → .app bundle → .dmg
-
-**Dev builds get a distinct bundle identity.** Plain `./macos/build.sh` stamps
-`com.openmessage.app.dev`, names the bundle `OpenMessage (dev)`, and emits
-`OpenMessage-dev.dmg`, so a stale build can never shadow the installed app in
-LaunchServices — by id or by name (this caused two live outages —
-see [docs/agent-runbook.md](docs/agent-runbook.md) "Bundle-id shadowing").
-Anything installable or shippable **must** set `RELEASE=1`:
-
-```bash
-RELEASE=1 ./macos/build.sh
-```
-
-Building from a nested `.claude/worktrees/*` checkout also needs `GOWORK=off`
-(Go otherwise finds `~/openmessage/go.work` and resolves the main module to the
-parent).
-
-To install locally (requires `RELEASE=1` above):
-```bash
-cp -R macos/build/OpenMessage.app /Applications/ && xattr -cr /Applications/OpenMessage.app
-```
-
-To update the GitHub release:
-```bash
-gh release upload v0.1.0 macos/build/OpenMessage.dmg --repo MaxGhenis/openmessage --clobber
-```
-
 ## Testing
 
 ```bash
 go test ./cmd/ -v      # Unit + integration tests
 go test ./... -v       # All tests
 ```
+
+Building from a nested `.claude/worktrees/*` checkout needs `GOWORK=off`
+(Go otherwise finds `~/openmessage/go.work` and resolves the main module to the
+parent).
 
 ## Relationship visualization (`generate_viz`)
 
@@ -236,11 +204,10 @@ Claude Code slash command that produces fact-grounded relationship visualization
 
 ## Key files
 
-- `internal/app/app.go` — data dir resolution (`OPENMESSAGES_DATA_DIR` env var; CLI default is `~/.local/share/openmessage`, but **the macOS app overrides it to `~/Library/Application Support/OpenMessage`** — see [docs/agent-runbook.md](docs/agent-runbook.md))
+- `internal/app/app.go` — data dir resolution (`OPENMESSAGES_DATA_DIR` env var; CLI default is `~/.local/share/openmessage` — see [docs/agent-runbook.md](docs/agent-runbook.md))
 - `internal/db/db.go` — schema, structs, migration
 - `internal/importer/` — gchat.go, imessage.go, whatsapp.go
 - `internal/story/stats.go` — conversation statistics computation (with timezone + per-sender phrases)
 - `internal/story/generate.go` — narrative story generation (local or Claude API)
 - `internal/viz/` — relationship visualization renderer (config, template, render, photos)
 - `internal/client/events.go` — handles Google Messages protocol events
-- `macos/OpenMessage/Sources/BackendManager.swift` — launches Go backend, manages app state

@@ -8,7 +8,6 @@ import {
   buildDownloadUrl,
   claudeMcpCommand,
   compareTable,
-  downloadUrl,
   faqItems,
   howItWorksPoints,
   repoUrl,
@@ -28,11 +27,9 @@ function ActionLink({ children, href, external = false, primary = false }) {
   );
 }
 
-function SetupColumn({ column, index }) {
+function SetupColumn({ column }) {
   return (
-    <section
-      className={`py-8 ${index === 0 ? "border-b border-[var(--border)] lg:border-b-0 lg:border-r lg:pr-8" : "lg:pl-8"}`}
-    >
+    <section className="py-8">
       <div className="text-[0.72rem] font-semibold uppercase tracking-[0.24em] text-[var(--accent-strong)]">
         {column.eyebrow}
       </div>
@@ -80,7 +77,7 @@ export default function HomePage() {
 
               <div className="animate-fade-up mt-8 flex flex-col gap-4 sm:flex-row [animation-delay:220ms]">
                 <ActionLink href={buildDownloadUrl("hero_primary")} primary>
-                  Download for macOS
+                  View releases
                 </ActionLink>
                 <ActionLink href={repoUrl} external>
                   View the repo
@@ -171,7 +168,7 @@ export default function HomePage() {
               <p className="mt-5 max-w-[34rem] text-base leading-7 text-[var(--text-secondary)]">
                 OpenMessage exposes the same local inbox to Claude over MCP. Search threads,
                 inspect contacts, draft replies, and send through the same route-aware state
-                you see in the desktop app.
+                you see in the web app.
               </p>
             </div>
             <div className="min-w-0 grid gap-6">
@@ -288,12 +285,12 @@ export default function HomePage() {
         <div className="mx-auto max-w-[1520px] px-6 py-20 lg:px-10">
           <div className="eyebrow">Setup</div>
           <h2 className="mt-5 max-w-[34rem] text-[clamp(2rem,3.5vw,3rem)] font-semibold leading-[0.95] tracking-[-0.06em] text-[var(--text-primary)]">
-            Native app or CLI — same product.
+            Run the local server.
           </h2>
 
-          <div className="mt-14 grid border-y border-[var(--border)] lg:grid-cols-2">
-            {setupColumns.map((column, index) => (
-              <SetupColumn key={column.title} column={column} index={index} />
+          <div className="mt-14 border-y border-[var(--border)]">
+            {setupColumns.map((column) => (
+              <SetupColumn key={column.title} column={column} />
             ))}
           </div>
         </div>
@@ -352,14 +349,14 @@ export default function HomePage() {
             <div>
               <div className="eyebrow">Launch updates</div>
               <h2 className="mt-5 max-w-[30rem] text-[clamp(2rem,3.5vw,3rem)] font-semibold leading-[0.95] tracking-[-0.06em] text-[var(--text-primary)]">
-                Google Messages, WhatsApp, and Signal in one local desktop app.
+                Google Messages, WhatsApp, and Signal in one local inbox.
               </h2>
               <p className="mt-5 max-w-[34rem] text-base leading-7 text-[var(--text-secondary)]">
-                Download the current build now, or leave an email if you want the next meaningful update without watching the repo every day.
+                Grab a release build, or leave an email if you want the next meaningful update without watching the repo every day.
               </p>
               <div className="mt-7 flex flex-col gap-4 sm:flex-row">
                 <ActionLink href={buildDownloadUrl("final_cta")} primary>
-                  Download OpenMessage
+                  View releases
                 </ActionLink>
                 <ActionLink href={repoUrl} external>
                   Read the code

@@ -36,7 +36,6 @@ local.properties
 *.key
 *.p12
 *.pfx
-*.mobileprovision
 
 # Tooling
 node_modules/
