@@ -327,15 +327,34 @@ func TestI01WorkerStartupDrainsDurableFramesAfterCrash(t *testing.T) {
 
 	secondCounters := &Counters{}
 	secondWorker := i01NewWorker(t, secondStore, secondMessages, secondCounters, decoder, nil)
+	// ProjectMessage commits the message and marks the inbox row processed
+	// before the worker increments Projected. The drain then closes Changes
+	// only after that increment, so wait for the broadcast before sampling.
+	changes := secondWorker.Changes()
 	i01StartWorker(t, secondWorker)
-	i01WaitFor(t, "startup recovery drain", func() bool {
-		first, firstErr := i01GetMessage(secondMessages, "remote-i01-crash-one")
-		second, secondErr := i01GetMessage(secondMessages, "remote-i01-crash-two")
-		pending, pendingErr := secondMessages.Unprocessed(ctx)
-		return firstErr == nil && first.Body == "recovered remote-i01-crash-one" &&
-			secondErr == nil && second.Body == "recovered remote-i01-crash-two" &&
-			pendingErr == nil && len(pending) == 0
-	})
+	assertWorkerChangeClosed(t, changes, "startup recovery drain")
+
+	first, err := i01GetMessage(secondMessages, "remote-i01-crash-one")
+	if err != nil {
+		t.Fatalf("GetMessageByRemote(remote-i01-crash-one) after startup drain: %v", err)
+	}
+	if first.Body != "recovered remote-i01-crash-one" {
+		t.Fatalf("recovered body = %q, want recovered remote-i01-crash-one", first.Body)
+	}
+	second, err := i01GetMessage(secondMessages, "remote-i01-crash-two")
+	if err != nil {
+		t.Fatalf("GetMessageByRemote(remote-i01-crash-two) after startup drain: %v", err)
+	}
+	if second.Body != "recovered remote-i01-crash-two" {
+		t.Fatalf("recovered body = %q, want recovered remote-i01-crash-two", second.Body)
+	}
+	pending, err = secondMessages.Unprocessed(ctx)
+	if err != nil {
+		t.Fatalf("Unprocessed() after startup drain: %v", err)
+	}
+	if len(pending) != 0 {
+		t.Fatalf("unprocessed frames after startup drain = %d, want 0", len(pending))
+	}
 	snapshot := secondCounters.Snapshot(i01AccountID)
 	if snapshot.Appended != 0 || snapshot.DecodedEvents != 2 || snapshot.Projected != 2 {
 		t.Fatalf("startup-drain counters = %+v", snapshot)
