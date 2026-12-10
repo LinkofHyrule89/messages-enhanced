@@ -102,7 +102,11 @@ type PushHub struct {
 	debounce time.Duration
 	// allowHTTP permits http:// endpoints (tests only).
 	allowHTTP bool
-	wg        sync.WaitGroup
+	// inflight counts debounced checks and the sends they start. Wait waits
+	// on idle; both are guarded by mu so a send is never registered against
+	// a Wait that has already observed an idle hub.
+	inflight int
+	idle     sync.Cond
 	// fcm delivers to Android app devices ("fcm:<token>" endpoints).
 	fcm *fcmSender
 	// notified: conversations with a notification possibly still showing
@@ -129,6 +133,7 @@ func NewPushHub() *PushHub {
 		logger:   zerolog.Nop(),
 		notified: map[string]time.Time{},
 	}
+	h.idle.L = &h.mu
 	h.send = h.sendAny
 	return h
 }
@@ -376,10 +381,20 @@ func (h *PushHub) MessagesChanged(convID string) {
 		return
 	}
 	if t, ok := h.pending[convID]; ok {
-		t.Reset(h.debounce)
+		// A reset that loses to an already-started callback queues another
+		// run. That run needs its own count; the original count stays with
+		// the callback that is already going.
+		if !t.Reset(h.debounce) {
+			h.inflight++
+		}
 		return
 	}
+	// Count the callback before the timer can fire. Registering the send
+	// only inside the callback lets Wait observe an idle hub, then race the
+	// callback's counter update.
+	h.inflight++
 	h.pending[convID] = time.AfterFunc(h.debounce, func() {
+		defer h.finishPush()
 		h.mu.Lock()
 		delete(h.pending, convID)
 		h.mu.Unlock()
@@ -562,10 +577,14 @@ func (h *PushHub) ConversationsChanged() {
 		return
 	}
 	if h.convsPending != nil {
-		h.convsPending.Reset(time.Second)
+		if !h.convsPending.Reset(time.Second) {
+			h.inflight++
+		}
 		return
 	}
+	h.inflight++
 	h.convsPending = time.AfterFunc(time.Second, func() {
+		defer h.finishPush()
 		h.mu.Lock()
 		h.convsPending = nil
 		ids := make([]string, 0, len(h.notified))
@@ -601,12 +620,7 @@ func (h *PushHub) sendClear(convID string) {
 	h.mu.Unlock()
 	n := notification{Type: "clear", Tag: pushTag(convID), Conv: convID, TS: h.now().UnixMilli()}
 	for i := range targets {
-		sub := targets[i]
-		h.wg.Add(1)
-		go func() {
-			defer h.wg.Done()
-			_, _ = h.deliver(&sub, n)
-		}()
+		h.startPush(targets[i], n)
 	}
 }
 
@@ -620,11 +634,7 @@ func (h *PushHub) broadcast(conv PushConversation, m PushMessage, count int) {
 	for i := range targets {
 		sub := targets[i]
 		n := buildNotification(conv, m, count, sub.HideText, h.now())
-		h.wg.Add(1)
-		go func() {
-			defer h.wg.Done()
-			_, _ = h.deliver(&sub, n)
-		}()
+		h.startPush(sub, n)
 	}
 }
 
@@ -672,12 +682,7 @@ func (h *PushHub) SendAlert(title, body, tag string) {
 	h.mu.Unlock()
 	n := notification{Title: title, Body: body, Tag: tag, URL: "/app/", Type: "alert", TS: h.now().UnixMilli()}
 	for i := range targets {
-		sub := targets[i]
-		h.wg.Add(1)
-		go func() {
-			defer h.wg.Done()
-			_, _ = h.deliver(&sub, n)
-		}()
+		h.startPush(targets[i], n)
 	}
 }
 
@@ -727,8 +732,39 @@ func (h *PushHub) webpushSend(ctx context.Context, sub *PushSubscription, payloa
 	return resp.StatusCode, nil
 }
 
-// Wait blocks until in-flight sends finish (tests).
-func (h *PushHub) Wait() { h.wg.Wait() }
+// startPush delivers one notification without blocking the caller.
+// The count is taken under mu before the goroutine starts, so Wait cannot
+// miss it or observe the counter concurrently.
+func (h *PushHub) startPush(sub PushSubscription, n notification) {
+	h.mu.Lock()
+	h.inflight++
+	h.mu.Unlock()
+	go func() {
+		defer h.finishPush()
+		_, _ = h.deliver(&sub, n)
+	}()
+}
+
+func (h *PushHub) finishPush() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.inflight--
+	if h.inflight < 0 {
+		panic("push hub work counter went negative")
+	}
+	if h.inflight == 0 {
+		h.idle.Broadcast()
+	}
+}
+
+// Wait blocks until debounced checks and the sends they started have finished.
+func (h *PushHub) Wait() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for h.inflight > 0 {
+		h.idle.Wait()
+	}
+}
 
 // ---------- HTTP API (behind the login gate + same-origin write check) ----------
 
