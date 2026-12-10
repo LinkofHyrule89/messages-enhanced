@@ -9,8 +9,20 @@
   --muted: #9aa3ae;
   --accent: #3e8bff;
   --accent-2: #2a6fe0;
-  --me: #2f6fe4;
-  --them: #262b33;
+  /* Same bubble and surface colors as the regular (desk) layout. */
+  --me: #0b4f71;
+  --them: #2b2b2b;
+  --header: #171a1f;
+  --sheet: #0d0e12;
+  --row-active: #1c2533;
+  --ink: #e3e3e8;
+  --sub: #a8a8b0;
+  --fab: #435271;
+  --fab-ink: #dbe2f9;
+  --send: #2c4d6e;
+  --send-ink: #d3e3ff;
+  --send-off: #233a52;
+  --send-off-ink: #8ea4bf;
   --danger: #e5484d;
   --ok: #30a46c;
   --warn: #f5a524;
@@ -30,6 +42,17 @@ html[data-appearance="light"] {
   --text: #1b1e23;
   --muted: #5c6770;
   --them: #e6ebf1;
+  --header: #ffffff;
+  --sheet: #f4f6f8;
+  --row-active: #e4eef9;
+  --ink: #1b1e23;
+  --sub: #5c6770;
+  --fab: #d3e3fd;
+  --fab-ink: #041e49;
+  --send: #1a73e8;
+  --send-ink: #ffffff;
+  --send-off: #e8edf3;
+  --send-off-ink: #5c6770;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
@@ -801,7 +824,9 @@ html.desk .reaction { font-size: 18px; padding: 1px 8px; }
 .reaction-custom svg { width: 1.05em; height: 1.05em; fill: currentColor; opacity: .9; }
 .bubble.longpress { transform: scale(.98); transition: transform .15s; }
 
-/* ---------- search ---------- */
+/* ---------- search ----------
+   Regular mode opens this from the header magnifier. Car Mode has no search box. */
+html:not(.desk) .conv-search { display: none !important; }
 .conv-search { padding: 12px 24px; background: var(--panel); border-bottom: 1px solid var(--line); }
 .conv-search-input { width: 100%; min-height: 76px; padding: 0 28px; border-radius: 38px; border: 2px solid var(--line);
   background: var(--bg); color: var(--text); font-size: 26px; outline: none; }
@@ -893,7 +918,9 @@ html.desk .attach-chip { box-shadow: 0 3px 16px rgba(0, 0, 0, .4); }
 
 /* ---------- Google Messages-style bubbles (non-car) ----------
    (car px: the desk layout is scaled by 0.62, so 32px here ≈ 20px on screen) */
-html.desk { --me: #0b4f71; --them: #2b2b2b; }
+/* Bubble fill stays the Google Messages pair in both modes, including light
+   appearance (the light surface tokens do not recolor bubbles). */
+html.desk, html.car { --me: #0b4f71; --them: #2b2b2b; }
 html.desk .bubble { border-radius: 32px; color: #fff; }
 html.desk .me .bubble { border-bottom-right-radius: 32px; }
 html.desk .them .bubble { border-bottom-left-radius: 32px; }
@@ -966,20 +993,19 @@ html.desk .msgx-clone .bubble, html.desk .msgx-clone .bubble.has-image { max-wid
 html.desk .msgx-clone { pointer-events: auto; }
 html.desk .msgx-clone .bubble, html.desk .msgx-clone .bubble * { -webkit-user-select: text; user-select: text; -webkit-touch-callout: default; }
 
-/* ---------- Google Messages look in Car Mode (html:not(.desk)) ----------
-   Same colors, corners, runs, names and photos as the compact layout, at car
-   sizes (unscaled px); the visible reply / ⋮ buttons and big targets stay. */
-html:not(.desk) { --me: #0b4f71; --them: #2b2b2b; }
-html:not(.desk) .bubble { color: #fff; border-radius: 34px; }
-html:not(.desk) .me .bubble { border-bottom-right-radius: 34px; }
-html:not(.desk) .them .bubble { border-bottom-left-radius: 34px; }
-html:not(.desk) .me.grp-first .bubble { border-bottom-right-radius: 10px; }
-html:not(.desk) .me.grp-mid .bubble { border-top-right-radius: 10px; border-bottom-right-radius: 10px; }
-html:not(.desk) .me.grp-last .bubble { border-top-right-radius: 10px; }
-html:not(.desk) .them.grp-first .bubble { border-bottom-left-radius: 10px; }
-html:not(.desk) .them.grp-mid .bubble { border-top-left-radius: 10px; border-bottom-left-radius: 10px; }
-html:not(.desk) .them.grp-last .bubble { border-top-left-radius: 10px; }
-html:not(.desk) .msg-row.grp-mid, html:not(.desk) .msg-row.grp-last { margin-top: -8px; }
+/* ---------- Google Messages look in Car Mode ----------
+   Same bubble colors and corners as the regular layout (tokens on :root).
+   Sizes stay large for the car screen; reply / ⋮ buttons stay visible. */
+html:not(.desk) .bubble { color: #fff; border-radius: 32px; }
+html:not(.desk) .me .bubble { border-bottom-right-radius: 32px; }
+html:not(.desk) .them .bubble { border-bottom-left-radius: 32px; }
+html:not(.desk) .me.grp-first .bubble { border-bottom-right-radius: 6px; }
+html:not(.desk) .me.grp-mid .bubble { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
+html:not(.desk) .me.grp-last .bubble { border-top-right-radius: 6px; }
+html:not(.desk) .them.grp-first .bubble { border-bottom-left-radius: 6px; }
+html:not(.desk) .them.grp-mid .bubble { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
+html:not(.desk) .them.grp-last .bubble { border-top-left-radius: 6px; }
+html:not(.desk) .msg-row.grp-mid, html:not(.desk) .msg-row.grp-last { margin-top: -6px; }
 html:not(.desk) .bubble .reply-quote { border-left: 0; border-radius: 22px; background: rgba(0, 0, 0, .3); padding: 12px 20px; }
 html:not(.desk) .bubble .link-card { border-radius: 0; margin-left: -26px; margin-right: -26px; background: rgba(0, 0, 0, .3); }
 html:not(.desk) .day-sep { font-size: 22px; color: #9aa0a6; }
@@ -1042,8 +1068,9 @@ html:not(.desk) .read-by { --rb: 44px; font-size: 26px; }
 /* ---------- Google Messages-style home screen (non-car list) ----------
    Header on #171a1f; the list is a darker (#0d0e12) sheet with rounded top
    corners. Title in Google Sans; search behind the magnifier; your photo
-   (ringed) opens the menu; "Start chat" FAB + scroll-to-top arrow. Car Mode
-   keeps its own list (none of this shows there). */
+   (ringed) opens the menu; "Start chat" FAB + scroll-to-top arrow.
+   Car Mode reuses these surface colors (see the car block below) at larger
+   sizes, without the search box. */
 .brand-desk, .top-ico-btn, .profile-btn, .list-fabs, .rcs-badge, .conv-pin-under { display: none; }
 html:not(.desk) .conv-preview .rcpt { display: none; }
 .conv-av { position: relative; flex: none; display: grid; }
@@ -1189,9 +1216,44 @@ html:not(.desk) .thread-view > .compose .compose-input:focus-visible { border-co
    connection dot only appears for a problem (same as non-car). */
 html:not(.desk) .brand-ico, html:not(.desk) .brand-car { display: none; }
 html:not(.desk) .brand-desk { display: inline; }
-html:not(.desk) .brand { font-family: "Google Sans", system-ui, sans-serif; font-weight: 500; font-size: 44px; letter-spacing: -.2px; }
+html:not(.desk) .brand { font-family: "Google Sans", system-ui, sans-serif; font-weight: 400; font-size: 44px; letter-spacing: -.2px; }
 html:not(.desk) .topbar .conn-dot.conn-ok, html:not(.desk) .topbar .conn-dot.conn-muted,
 html:not(.desk) .topbar .conn-dot[data-state="Connecting"] { display: none; }
+
+/* Car Mode surfaces: the regular layout's header, sheet, rows, chips and
+   send button, at car sizes. The list stays a simple title + Start chat
+   (no search). Touch targets and type stay large. */
+html.car .topbar { background: var(--header); border-bottom: 0; }
+html.car .panes { background: var(--header); }
+html.car .convlist { background: var(--sheet); border-right: 0; border-radius: 40px 40px 0 0; }
+html.car:not(.narrow) .convlist { margin-right: 2px; }
+html.car .convlist-head { background: var(--sheet); border-bottom: 0; }
+html.car .convlist-title { font-family: "Google Sans", system-ui, sans-serif; font-weight: 500; }
+html.car .new-chat-btn { border: 0; background: var(--fab); color: var(--fab-ink); box-shadow: 0 4px 14px rgba(0, 0, 0, .28); }
+html.car .conv { border-bottom: 0; background: transparent; gap: 26px; }
+html.car .conv.active { background: var(--row-active); box-shadow: none; }
+html.car .conv-name { font-weight: 400; color: var(--ink); }
+html.car .conv-preview { color: var(--sub); }
+html.car .conv-time { color: var(--sub); }
+html.car .conv.unread .conv-name, html.car .conv.unread .conv-preview,
+html.car .conv.unread .conv-time { color: #fff; font-weight: 700; }
+html.car[data-appearance="light"] .conv.unread .conv-name,
+html.car[data-appearance="light"] .conv.unread .conv-preview,
+html.car[data-appearance="light"] .conv.unread .conv-time { color: var(--ink); }
+html.car .conv-section { display: none; }
+html.car .rcs-badge { display: block; position: absolute; right: -4px; bottom: -2px; width: 40px; height: 40px;
+  fill: #b7c6ef; stroke: var(--sheet); stroke-width: 2.6px; paint-order: stroke; stroke-linejoin: round; }
+html.car .thread-header .msg-menu-btn, html.car .thread-header .back-btn, html.car .empty-menu-btn {
+  background: transparent; border-color: transparent; box-shadow: none; }
+html.car .thread-title { font-family: "Google Sans", system-ui, sans-serif; }
+html.car .messages { padding-left: 40px; padding-right: 40px; }
+html.car .thread-view > .quick-replies { background: transparent; border-top: 0; }
+html.car .quick-reply { background: var(--panel); border-color: transparent; box-shadow: 0 3px 13px rgba(0, 0, 0, .35); }
+html.car .msg-row .reply-btn, html.car .msg-row .msg-menu-btn {
+  background: var(--panel); border-color: transparent; box-shadow: 0 2px 10px rgba(0, 0, 0, .35); }
+html.car .thread-view > .compose > .btn-send { background: var(--send); color: var(--send-ink); }
+html.car .thread-view > .compose > .btn-send:disabled { background: var(--send-off); color: var(--send-off-ink); }
+html.car .thread-view > .compose > .btn-send:not(:disabled):active { background: #36608a; }
 
 /* No Settings gear anywhere: Settings is in the ⋮ menus. */
 .btn-gear { display: none !important; }
@@ -1281,7 +1343,8 @@ html.desk .grok-choice input { width: 18px; height: 18px; }
 
 /* Go-to-newest FAB (Google Messages style).
    Base size is the pre-car value; desktop/tablet stays 48px.
-   Car Mode (below) is about 2× that: 128px circle, 64px icon, ≥88px tap target. */
+   Car Mode is a 96px circle (three quarters of the previous 128px) with a
+   48px icon, still a large tap target, at the bottom-left of the thread. */
 .jump-newest { position: absolute; right: 16px; z-index: 50; width: 64px; height: 64px; border: 0; border-radius: 50%;
   display: flex; align-items: center; justify-content: center; background: #e8eaed; color: #1a1c1f;
   box-shadow: 0 4px 14px rgba(0, 0, 0, .5); cursor: pointer; }
@@ -1296,11 +1359,11 @@ html.desk .jump-newest svg { width: 26px; height: 26px; }
    clear of the screen edges. env() is device px; --z is the page zoom, so
    divide (same as the desk insets). Vertical place is set in app.js so it
    sits above the quick replies / composer. */
-html.car .jump-newest { right: auto; width: 128px; height: 128px; min-width: 88px; min-height: 88px;
+html.car .jump-newest { right: auto; width: 96px; height: 96px; min-width: 88px; min-height: 88px;
   left: calc(16px + env(safe-area-inset-left, 0px) / var(--z, 1)); }
-html.car .jump-newest svg { width: 64px; height: 64px; }
-html.car .jump-badge { top: -8px; right: -8px; min-width: 44px; height: 44px; padding: 0 12px; border-radius: 22px;
-  font-size: 26px; line-height: 44px; }
+html.car .jump-newest svg { width: 48px; height: 48px; }
+html.car .jump-badge { top: -6px; right: -6px; min-width: 33px; height: 33px; padding: 0 9px; border-radius: 17px;
+  font-size: 20px; line-height: 33px; }
 .new-msg-pill { display: none !important; }
 
 /* @mentions */
@@ -1344,12 +1407,12 @@ html.desk .me.grp-last .bubble { border-top-right-radius: 6px; }
 html.desk .them.grp-first .bubble { border-bottom-left-radius: 6px; }
 html.desk .them.grp-mid .bubble { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
 html.desk .them.grp-last .bubble { border-top-left-radius: 6px; }
-html:not(.desk) .me.grp-first .bubble { border-bottom-right-radius: 7px; }
-html:not(.desk) .me.grp-mid .bubble { border-top-right-radius: 7px; border-bottom-right-radius: 7px; }
-html:not(.desk) .me.grp-last .bubble { border-top-right-radius: 7px; }
-html:not(.desk) .them.grp-first .bubble { border-bottom-left-radius: 7px; }
-html:not(.desk) .them.grp-mid .bubble { border-top-left-radius: 7px; border-bottom-left-radius: 7px; }
-html:not(.desk) .them.grp-last .bubble { border-top-left-radius: 7px; }
+html:not(.desk) .me.grp-first .bubble { border-bottom-right-radius: 6px; }
+html:not(.desk) .me.grp-mid .bubble { border-top-right-radius: 6px; border-bottom-right-radius: 6px; }
+html:not(.desk) .me.grp-last .bubble { border-top-right-radius: 6px; }
+html:not(.desk) .them.grp-first .bubble { border-bottom-left-radius: 6px; }
+html:not(.desk) .them.grp-mid .bubble { border-top-left-radius: 6px; border-bottom-left-radius: 6px; }
+html:not(.desk) .them.grp-last .bubble { border-top-left-radius: 6px; }
 
 /* Screen effects canvas */
 .fx-canvas { position: fixed; inset: 0; z-index: 60; pointer-events: none; display: none; }
