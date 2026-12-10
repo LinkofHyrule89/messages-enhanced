@@ -6689,7 +6689,8 @@
         placePopover(m, this.getBoundingClientRect());
       });
     });
-    // Non-car list: the search box hides behind the magnifier.
+    // Regular mode: the search box hides behind the magnifier.
+    // Car Mode has no search box (see app.css); these listeners stay for desk.
     $("searchBtn").addEventListener("click", function () {
       if (document.body.classList.contains("search-open") && !$("convSearch").value) { document.body.classList.remove("search-open"); return; }
       document.body.classList.add("search-open");
