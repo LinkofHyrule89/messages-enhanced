@@ -19,8 +19,8 @@
          show the reply author here; the quote inside the bubble is the original. -->
     <TextView
         android:id="@+id/sender_avatar"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
+        android:layout_width="@dimen/incoming_avatar_size"
+        android:layout_height="@dimen/incoming_avatar_size"
         android:layout_marginStart="8dp"
         android:gravity="center"
         android:textColor="#FFFFFF"
@@ -32,8 +32,8 @@
 
     <com.google.android.material.imageview.ShapeableImageView
         android:id="@+id/sender_avatar_photo"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
+        android:layout_width="@dimen/incoming_avatar_size"
+        android:layout_height="@dimen/incoming_avatar_size"
         android:layout_marginStart="8dp"
         android:contentDescription="@null"
         android:scaleType="centerCrop"
