@@ -260,6 +260,8 @@ class ThreadFragment : Fragment() {
             onMessageAction = { message, action ->
                 if (action == "delete-failed") {
                     confirmDelete(listOf(message))
+                } else if (action.startsWith("react-remove:")) {
+                    viewModel.react(message, action.removePrefix("react-remove:"), "remove")
                 } else if (action == "resend") {
                     AlertDialog.Builder(requireContext())
                         .setMessage(R.string.resend_confirm)

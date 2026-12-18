@@ -184,17 +184,6 @@
             </LinearLayout>
         </LinearLayout>
 
-        <TextView
-            android:id="@+id/reactions"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:paddingStart="12dp"
-            android:paddingEnd="12dp"
-            android:layout_marginTop="4dp"
-            android:textColor="@color/text"
-            android:textSize="13sp"
-            android:visibility="gone" />
-
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -243,6 +232,28 @@
                 android:textSize="11sp" />
         </LinearLayout>
     </LinearLayout>
+
+    <TextView
+        android:id="@+id/reactions"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="10dp"
+        android:background="@drawable/bg_reaction_badge"
+        android:elevation="6dp"
+        android:gravity="center"
+        android:includeFontPadding="false"
+        android:minWidth="26dp"
+        android:minHeight="26dp"
+        android:paddingStart="8dp"
+        android:paddingTop="3dp"
+        android:paddingEnd="8dp"
+        android:paddingBottom="3dp"
+        android:textColor="#12151C"
+        android:textSize="14sp"
+        android:translationY="16dp"
+        android:visibility="gone"
+        app:layout_constraintBottom_toBottomOf="@id/bubble"
+        app:layout_constraintEnd_toEndOf="@id/bubble" />
 
     <LinearLayout
         android:id="@+id/receipt"

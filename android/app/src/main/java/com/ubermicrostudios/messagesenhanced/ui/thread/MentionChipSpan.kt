@@ -4,8 +4,9 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
 import android.text.style.ReplacementSpan
+import com.ubermicrostudios.messagesenhanced.util.MentionColors
 
-/** Rounded pill around an "@Name" mention: subtle lighter fill, accent text. */
+/** Rounded pill around an "@Name" mention: solid fill, contrasting text, hairline ring. */
 class MentionChipSpan(
     private val fill: Int,
     private val textColor: Int,
@@ -25,8 +26,16 @@ class MentionChipSpan(
         val w = p.measureText(text, start, end)
         val fm = p.fontMetrics
         val rect = RectF(x, y + fm.ascent - 1f * density, x + w + padH * 2, y + fm.descent + 1f * density)
+        val radius = rect.height() / 2
         val bg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = fill }
-        canvas.drawRoundRect(rect, rect.height() / 2, rect.height() / 2, bg)
+        canvas.drawRoundRect(rect, radius, radius, bg)
+        val stroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = 1f * density
+            // Dark ring on a light pill, light ring on a dark pill, so the edge shows on either bubble.
+            color = if (MentionColors.luminance(fill) > 0.5) 0x52000000 else 0x66FFFFFF
+        }
+        canvas.drawRoundRect(rect, radius, radius, stroke)
         p.color = textColor
         canvas.drawText(text, start, end, x + padH, y.toFloat(), p)
     }

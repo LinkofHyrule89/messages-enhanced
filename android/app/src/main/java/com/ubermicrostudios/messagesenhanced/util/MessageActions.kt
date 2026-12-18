@@ -206,6 +206,27 @@ object MessageActions {
         }.filter { it.isNotBlank() }
     }
 
+    /**
+     * The one non-custom emoji this user has on the message, or null when they
+     * have none or more than one (a tap should show names instead of guessing).
+     */
+    fun ownedReactionEmoji(raw: String, participants: List<ParticipantDto>): String? {
+        val mine = parseReactions(raw).filter { reaction ->
+            !isCustomReaction(reaction) && reaction.actors.any { actor -> actorIsMe(actor, participants) }
+        }
+        return mine.singleOrNull()?.emoji
+    }
+
+    private fun actorIsMe(actor: String, participants: List<ParticipantDto>): Boolean {
+        return participants.any { participant ->
+            participant.me && (
+                participant.id == actor ||
+                    participant.participantId == actor ||
+                    participant.participantIdCamel == actor
+                )
+        }
+    }
+
     fun reactionSummary(raw: String, participants: List<ParticipantDto>): String {
         val list = parseReactions(raw)
         if (list.isEmpty()) return ""

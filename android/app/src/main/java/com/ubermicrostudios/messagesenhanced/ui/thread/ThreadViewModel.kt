@@ -368,12 +368,14 @@ class ThreadViewModel @Inject constructor(
         _state.update { it.copy(reply = null) }
     }
 
-    fun react(message: MessageDto, emoji: String) {
+    fun react(message: MessageDto, emoji: String, action: String = "add") {
         if (emoji.isBlank()) return
         val conversationId = message.conversationId.ifBlank { _state.value.conversationId }
+        val removing = action == "remove"
         viewModelScope.launch {
-            runCatchingCancellable { messagesRepo.react(conversationId, message.messageId, emoji) }
+            runCatchingCancellable { messagesRepo.react(conversationId, message.messageId, emoji, if (removing) "remove" else "add") }
                 .onSuccess {
+                    if (removing) effect(ThreadEffect.Toast("Removed your reaction"))
                     if (_state.value.conversationId == conversationId) refresh(markRead = false)
                 }
                 .onFailure { error ->

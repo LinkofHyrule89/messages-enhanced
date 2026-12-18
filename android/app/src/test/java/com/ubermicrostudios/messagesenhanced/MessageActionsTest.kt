@@ -146,6 +146,10 @@ class MessageActionsTest {
             "👍 (You, Bea) · Custom reaction",
             MessageActions.reactionSummary(raw, people),
         )
+        assertEquals("👍", MessageActions.ownedReactionEmoji(raw, people))
+        assertEquals(null, MessageActions.ownedReactionEmoji(raw, listOf(ParticipantDto(id = "p2", name = "Bea"))))
+        val both = """[{"emoji":"👍","count":1,"actors":["p1"]},{"emoji":"😂","count":1,"actors":["p1"]}]"""
+        assertEquals(null, MessageActions.ownedReactionEmoji(both, people))
     }
 
     @Test

@@ -1,5 +1,9 @@
 # Changelog
 
+## android-v0.8.9
+
+- Android: @mention pills stay high contrast on dark and light bubbles. Reaction badges sit on the bubble's bottom corner instead of inside it. versionCode 51.
+
 ## android-v0.8.8
 
 - Android: typing indicator now shows the contact's photo with animated dots. versionCode 50.
