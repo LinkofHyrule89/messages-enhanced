@@ -148,14 +148,14 @@ class MessagesRepository @Inject constructor(
         )
     }
 
-    suspend fun react(conversationId: String, messageId: String, emoji: String) {
+    suspend fun react(conversationId: String, messageId: String, emoji: String, action: String = "add") {
         requireOk(
             api.react(
                 ReactRequest(
                     conversationId = conversationId,
                     messageId = messageId,
                     emoji = emoji,
-                    action = "add",
+                    action = action.ifBlank { "add" },
                 ),
             ),
             "Couldn't react",

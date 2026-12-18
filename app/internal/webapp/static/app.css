@@ -135,7 +135,7 @@ a { color: var(--accent); }
 .day-sep { align-self: center; margin: 14px 0 4px; font-size: 22px; color: var(--muted); }
 .msg-row { display: flex; }
 .msg-row.me { justify-content: flex-end; }
-.bubble { max-width: 72%; padding: 18px 26px 12px; border-radius: 30px; background: var(--them); font-size: 30px; line-height: 1.35; }
+.bubble { position: relative; max-width: 72%; padding: 18px 26px 12px; border-radius: 30px; background: var(--them); font-size: 30px; line-height: 1.35; }
 .me .bubble { background: var(--me); border-bottom-right-radius: 10px; }
 .them .bubble { border-bottom-left-radius: 10px; }
 .bubble .sender { font-size: 22px; font-weight: 700; color: #9cc3ff; margin-bottom: 4px; }
@@ -815,11 +815,20 @@ body.readonly-thread .quick-replies { display: none; }
 .react-more { font-size: 34px; color: var(--muted); border: 2px solid var(--line); }
 html.desk .react-pick { width: 48px; height: 48px; font-size: 26px; }
 html.desk .react-more { font-size: 24px; }
-.reactions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
-.reaction { display: inline-flex; align-items: center; gap: 4px; padding: 2px 12px; border-radius: 18px;
-  background: rgba(0, 0, 0, .28); font-size: 26px; line-height: 1.4; }
-.reaction-count { font-size: 18px; color: rgba(255, 255, 255, .8); }
-html.desk .reaction { font-size: 18px; padding: 1px 8px; }
+/* Reaction badges float on the bubble corner (positioned below, after the
+   bubble is the containing block). They are out of flow so they do not
+   grow the bubble. */
+.reactions { position: absolute; z-index: 3; bottom: 0; display: flex; flex-wrap: nowrap; align-items: center;
+  gap: 6px; margin: 0; width: max-content; max-width: calc(100% - 12px); transform: translateY(58%); pointer-events: auto; }
+.me .bubble > .reactions { right: 12px; justify-content: flex-end; }
+.them .bubble > .reactions { left: 12px; justify-content: flex-start; }
+.reaction { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 44px; min-height: 44px;
+  padding: 2px 12px; border: 0; border-radius: 999px; background: #f4f6f8; color: #12151c; font-size: 26px; line-height: 1.15;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .45), 0 0 0 1px rgba(0, 0, 0, .16); cursor: pointer; }
+.reaction-count { font-size: .72em; font-weight: 700; color: #12151c; }
+html.desk .reaction { min-width: 30px; min-height: 30px; padding: 0 8px; font-size: 18px; }
+.msg-row.has-reactions { padding-bottom: 28px; }
+html.desk .msg-row.has-reactions { padding-bottom: 18px; }
 .reaction-custom { display: inline-grid; place-items: center; width: 1.15em; height: 1.4em; }
 .reaction-custom svg { width: 1.05em; height: 1.05em; fill: currentColor; opacity: .9; }
 .bubble.longpress { transform: scale(.98); transition: transform .15s; }
@@ -1366,8 +1375,10 @@ html.car .jump-badge { top: -6px; right: -6px; min-width: 33px; height: 33px; pa
   font-size: 20px; line-height: 33px; }
 .new-msg-pill { display: none !important; }
 
-/* @mentions */
-.bubble .mention { display: inline-block; padding: 0 6px; margin: 0 1px; border-radius: 999px; background: rgba(127,127,127,.2); color: var(--accent); font-weight: 600; line-height: 1.35; }
+/* @mentions in a bubble. A white pill with near-black text stays readable on
+   dark incoming bubbles, grey or colored outgoing bubbles, and a light
+   custom color (the ring keeps the pill visible on a pale fill). */
+.bubble .mention { display: inline-block; padding: 0 0.42em; margin: 0 0.06em; border-radius: 999px; background: #fff; color: #12151c; font-weight: 700; line-height: 1.35; box-shadow: 0 0 0 1px rgba(0, 0, 0, .32); vertical-align: baseline; }
 .mention-picker { display: flex; flex-direction: column; max-height: 260px; overflow-y: auto; margin: 0 12px 6px; background: var(--panel, #1f2430); border-radius: 14px; box-shadow: 0 4px 18px rgba(0,0,0,.35); }
 .mention-picker[hidden] { display: none; }
 .mention-opt { text-align: left; padding: 10px 14px; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
@@ -1582,7 +1593,7 @@ html.desk .msg-row .bubble.has-image:not(.sticker) > .media-image { display: blo
 html.desk .msg-row .bubble.has-image:not(.sticker) > .media-image:not(.loaded) { width: min(18.75em, 66vw); min-height: 10em; background: rgba(0,0,0,.28); }
 html.desk .msg-row .bubble.has-image:not(.sticker) > .media-image img { display: block; width: min(18.75em, 66vw); max-width: none; height: auto;
   min-height: 3.75em; max-height: min(60vh, 25em); object-fit: cover; object-position: center; margin: 0; border-radius: 0; }
-html.desk .msg-row .bubble.has-image:not(.sticker) > .media-image ~ * { contain: inline-size; }
+html.desk .msg-row .bubble.has-image:not(.sticker) > .media-image ~ *:not(.reactions) { contain: inline-size; }
 html.desk .msg-row .bubble.has-image:not(.sticker) > .sender:first-child { margin-top: 12px; }
 html.desk .msg-row .bubble.has-image:not(.sticker) > .media-image + .body { margin-top: 10px; }
 html.desk .msg-row .bubble.has-image:not(.sticker) > .reply-quote ~ .media-image { margin-top: 6px; }
@@ -1624,3 +1635,12 @@ html.desk .msg-row .bubble.has-image.image-only:not(.sticker) > .media-image img
   max-height: min(60vh, 25em); margin: 0; object-fit: contain; object-position: center; border-radius: inherit;
 }
 html.desk .msg-row .bubble.has-image.image-only:not(.sticker) > .media-image ~ * { contain: none; }
+
+/* Reaction badges overlap the bubble's bottom corner and must paint outside
+   a clipped photo or link card. The photo still clips its own top corners. */
+html .msg-row .bubble:has(> .reactions),
+html.desk .msg-row .bubble.has-image:has(> .reactions),
+html .msg-row .bubble:has(.link-card):has(> .reactions) { position: relative; overflow: visible; }
+html .msg-row .bubble.has-image:has(> .reactions) > .media-image { border-top-left-radius: inherit; border-top-right-radius: inherit; overflow: hidden; }
+html .bubble .link-card-slot + .reactions,
+html .bubble > .reactions { margin-top: 0; }

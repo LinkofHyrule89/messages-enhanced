@@ -59,6 +59,7 @@ import com.ubermicrostudios.messagesenhanced.util.ConversationEncryption
 import com.ubermicrostudios.messagesenhanced.util.Encryption
 import com.ubermicrostudios.messagesenhanced.util.Formatters
 import com.ubermicrostudios.messagesenhanced.util.LinkUrls
+import com.ubermicrostudios.messagesenhanced.util.MentionColors
 import com.ubermicrostudios.messagesenhanced.util.MessageActions
 import com.ubermicrostudios.messagesenhanced.util.MessageRuns
 import com.ubermicrostudios.messagesenhanced.util.MessageStatus
@@ -332,13 +333,14 @@ class MessageAdapter(
             })
         }
 
-        bubble.background = bubbleDrawable(density, fromMe, row.pos, BubbleColors.fill(look.colors, fromMe))
+        val bubbleFill = BubbleColors.fill(look.colors, fromMe)
+        bubble.background = bubbleDrawable(density, fromMe, row.pos, bubbleFill)
         // Hide the previewed URL when its card shows; no card -> keep the link.
         val deleted = MessageStatus.isDeleted(item.status)
         val shownText = if (deleted) MessageStatus.DELETED_TEXT else LinkUrls.firstHttpUrl(item.body)
             ?.takeIf { previewOf(it) != null }
             ?.let { LinkUrls.stripUrl(item.body, it) } ?: item.body
-        linkify(body, shownText, if (fromMe) Color.WHITE else look.colors.light)
+        linkify(body, shownText, if (fromMe) Color.WHITE else look.colors.light, bubbleFill)
         body.setTypeface(null, if (deleted) android.graphics.Typeface.ITALIC else android.graphics.Typeface.NORMAL)
         body.alpha = if (deleted) 0.7f else 1f
         body.isVisible = shownText.isNotBlank()
@@ -383,8 +385,24 @@ class MessageAdapter(
         syncGesture(root)
 
         val reactionText = Formatters.formatReactions(item.reactions)
+        val showReactions = reactionText.isNotBlank()
         reactions.text = reactionText
-        reactions.isVisible = reactionText.isNotBlank()
+        reactions.isVisible = showReactions
+        val people = Participants.parse(conversation().participants)
+        val summary = if (showReactions) MessageActions.reactionSummary(item.reactions, people) else ""
+        reactions.contentDescription = summary.ifBlank { null }
+        val mine = if (showReactions) MessageActions.ownedReactionEmoji(item.reactions, people) else null
+        if (showReactions) {
+            reactions.setOnClickListener {
+                if (selecting) return@setOnClickListener
+                if (mine != null) onMessageAction(item, "react-remove:$mine")
+                else if (summary.isNotBlank()) Toast.makeText(reactions.context, summary, Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            reactions.setOnClickListener(null)
+        }
+        reactions.isClickable = showReactions
+        reactions.isFocusable = showReactions
         root.findViewById<TextView>(R.id.star_mark)?.isVisible = item.messageId in starredIds
         bubble.foreground = if (selecting && item.messageId in selectedIds) selectionStroke(density) else null
 
@@ -495,7 +513,20 @@ class MessageAdapter(
             image.setOnClickListener(null)
         }
         image.isClickable = image.isVisible && emojis == null
-        reactions.isClickable = reactions.isVisible
+        // The badge overlaps the bubble's bottom edge (translationY). Pad the row,
+        // and push a receipt down, so the badge never covers the next message.
+        val hang = if (showReactions) (20 * density).toInt() else 0
+        (receipt.layoutParams as? ViewGroup.MarginLayoutParams)?.let { lp ->
+            val gap = if (showReactions) hang else (2 * density).toInt()
+            if (lp.topMargin != gap) {
+                lp.topMargin = gap
+                receipt.layoutParams = lp
+            }
+        }
+        val padBottom = (3 * density).toInt() + if (showReactions && !receipt.isVisible) hang else 0
+        if (root.paddingBottom != padBottom) {
+            root.setPadding(root.paddingLeft, root.paddingTop, root.paddingRight, padBottom)
+        }
     }
 
     private fun bindRichAttachment(item: MessageDto, attachment: TextView, body: TextView) {
@@ -1042,15 +1073,16 @@ class MessageAdapter(
         icon.contentDescription = displayReadBy(row.message.statusText.ifBlank { kind.label })
     }
 
-    private fun applyMentionChips(view: TextView, sb: SpannableStringBuilder, ranges: List<IntRange>, color: Int) {
+    private fun applyMentionChips(view: TextView, sb: SpannableStringBuilder, ranges: List<IntRange>, bubbleFill: Int) {
         val density = view.resources.displayMetrics.density
+        val (fill, ink) = MentionColors.forBubble(bubbleFill)
         for (r in ranges) {
             if (r.last >= sb.length) continue
-            sb.setSpan(MentionChipSpan(0x33FFFFFF, color, density), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            sb.setSpan(MentionChipSpan(fill, ink, density), r.first, r.last + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     }
 
-    private fun linkify(view: TextView, text: String, linkColor: Int) {
+    private fun linkify(view: TextView, text: String, linkColor: Int, bubbleFill: Int) {
         val loc = SharedLocation.parse(text)
         if (loc != null) {
             // Location card: pin, place text, opens Maps on tap.
@@ -1078,7 +1110,7 @@ class MessageAdapter(
             if (mentions.isEmpty()) {
                 view.text = text
             } else {
-                view.text = SpannableStringBuilder(text).also { applyMentionChips(view, it, mentions, linkColor) }
+                view.text = SpannableStringBuilder(text).also { applyMentionChips(view, it, mentions, bubbleFill) }
             }
             view.movementMethod = null
             return
@@ -1108,7 +1140,7 @@ class MessageAdapter(
                 Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
             )
         }
-        if (spanned.toString() == text) applyMentionChips(view, spanned, mentions, linkColor)
+        if (spanned.toString() == text) applyMentionChips(view, spanned, mentions, bubbleFill)
         view.text = spanned
         view.movementMethod = LinkMovementMethod.getInstance()
         view.highlightColor = Color.TRANSPARENT

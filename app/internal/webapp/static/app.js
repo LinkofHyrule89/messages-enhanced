@@ -2327,6 +2327,7 @@
         bubble.insertBefore(richMediaNode(m), bubble.querySelector(":scope > .meta"));
       }
       var chips = !isDeletedMsg(m) && textChips(m);
+      var rx = reactionsNode(m);
       maybeScreenEffect(m);
       if (m.IsFromMe && !m.local && !isSendPlaceholder(m) && /FAIL/.test(m.Status || "") && !/^tm-/.test(m.MessageID)) {
         bubble.classList.add("tap-resend"); bubble.title = "Not sent. Tap to try again";
@@ -2338,8 +2339,7 @@
       if (isDesk()) row.appendChild(timeLabel(m));
       bubble.appendChild(meta);
       if (chips) bubble.appendChild(chips);
-      var rx = reactionsNode(m);
-      if (rx) bubble.appendChild(rx);
+      if (rx) { bubble.appendChild(rx); row.classList.add("has-reactions"); }
       var mb = el("button", "msg-menu-btn");
       mb.appendChild(icon("more"));
       mb.type = "button";
@@ -3241,15 +3241,27 @@
     return s;
   }
   // Who reacted, as names (actors are Google participant IDs).
+  function reactionPeople(convID) {
+    var c = state.convs.find(function (x) { return x.ConversationID === convID; });
+    return c ? conversationParticipants(c) : [];
+  }
   function reactorNames(r, convID) {
     var actors = Array.isArray(r.actors) ? r.actors : [];
     if (!actors.length) return [];
-    var c = state.convs.find(function (x) { return x.ConversationID === convID; });
-    var people = c ? conversationParticipants(c) : [];
+    var people = reactionPeople(convID);
     return actors.map(function (id) {
-      var p = people.find(function (q) { return q && String(q.id) === String(id); });
+      var p = people.find(function (q) { return q && (String(q.id) === String(id) || String(q.participant_id || q.participantId || "") === String(id)); });
       return p ? (isMe(p) ? "You" : fmtPhone(p.name || p.number || "")) : "";
     }).filter(Boolean);
+  }
+  function reactionIncludesMe(r, convID) {
+    var actors = Array.isArray(r.actors) ? r.actors : [];
+    if (!actors.length) return false;
+    var people = reactionPeople(convID);
+    return actors.some(function (id) {
+      var p = people.find(function (q) { return q && (String(q.id) === String(id) || String(q.participant_id || q.participantId || "") === String(id)); });
+      return isMe(p);
+    });
   }
   function reactionsNode(m) {
     var list = parseReactions(m);
@@ -3262,16 +3274,32 @@
       p.appendChild(reactionGlyph(r));
       if (n > 1) p.appendChild(el("span", "reaction-count", String(n)));
       var names = reactorNames(r, convID);
-      p.title = (isCustomReaction(r) ? "Custom reaction · " : "") + (names.length ? names.join(", ") : n + " reaction" + (n > 1 ? "s" : ""));
+      var label = (isCustomReaction(r) ? "Custom reaction" : reactionText(r)) + (names.length ? " · " + names.join(", ") : n > 1 ? " · " + n : "");
+      var mine = !isCustomReaction(r) && reactionIncludesMe(r, convID);
+      p.title = label;
+      p.setAttribute("role", "button");
+      p.tabIndex = 0;
+      p.setAttribute("aria-label", mine ? "Remove your " + reactionText(r) : label);
+      var activate = function (e) {
+        if (e) { e.preventDefault(); e.stopPropagation(); }
+        if (mine) sendReaction(m, String(r.emoji), "remove");
+        else toast(label);
+      };
+      p.addEventListener("click", activate);
+      p.addEventListener("keydown", function (e) { if (e.key === "Enter" || e.key === " ") activate(e); });
       box.appendChild(p);
     });
+    // A press on the badge must not also long-press the bubble under it.
+    box.addEventListener("pointerdown", function (e) { e.stopPropagation(); });
     return box;
   }
-  function sendReaction(m, emoji) {
+  function sendReaction(m, emoji, action) {
     if (!m || !emoji) return;
     var convID = m.ConversationID || state.current;
-    if (window.MEEffects && fxOn("holidayAnimations")) window.MEEffects.reaction(emoji, { subtle: !isDesk() });
-    postJSON("/api/react", { conversation_id: convID, message_id: m.MessageID, emoji: emoji, action: "add" }).then(function () {
+    var removing = action === "remove";
+    if (!removing && window.MEEffects && fxOn("holidayAnimations")) window.MEEffects.reaction(emoji, { subtle: !isDesk() });
+    postJSON("/api/react", { conversation_id: convID, message_id: m.MessageID, emoji: emoji, action: removing ? "remove" : "add" }).then(function () {
+      if (removing) toast("Removed your reaction");
       if (state.current === convID) loadMessages(false, true);
     }).catch(function (e) { if (e.message !== "login required") toast("Couldn't react: " + e.message, "error"); });
   }
