@@ -403,12 +403,10 @@ which contains the auth-refresh retry, plus exactly one carried patch:
 `Add ListConversationsWithCursor for paginated conversation listing`. That
 method is required by OpenMessage's backfill and reconciliation paths.
 
-**Keep the fork rebased on upstream.** The weekly
-`gmessages-fork-drift.yml` workflow records the base and patch set and fails as
-soon as upstream `main` advances. When rebasing, replay the single carried
-patch, verify the auth-refresh retry is still present, and update the fork pin
-and recorded SHAs together. The durable architectural fix (move SMS/RCS onto
-an Android companion) is issue #75.
+**Keep the fork rebased on upstream.** When upstream `main` advances, replay
+the single carried patch, verify the auth-refresh retry is still present, and
+update the fork pin together with the SHAs in this section. The durable
+architectural fix (move SMS/RCS onto an Android companion) is issue #75.
 
 ### Don't over-reconnect
 
