@@ -1,5 +1,9 @@
 # Changelog
 
+## android-v0.8.10
+
+- Android: archive, spam, and trash changes made on the phone sync when the app opens or the conversation list is pulled to refresh. versionCode 52.
+
 ## android-v0.8.9
 
 - Android: @mention pills stay high contrast on dark and light bubbles. Reaction badges sit on the bubble's bottom corner instead of inside it. versionCode 51.
@@ -38,6 +42,8 @@
 
 ## Unreleased (web)
 
+- Server, Web, and Car Mode: conversations archived, marked spam, or trashed on the phone move out of Inbox after a page refresh or live update. Folder lists that omit status still count, and a conversation Google no longer has is removed.
+- Link previews: X and Twitter status links use the FxTwitter API, so cards show the post text, author, and photo or video thumbnail again.
 - Web: a message you sent that failed, or a send stuck on "Sending" for a few minutes, has a Delete action in the message menu and next to the failed status. Confirming removes it from this server even when Google never received it. Messages that did send still use the usual delete.
 - Web: a photo or GIF with no caption draws without the chat bubble. The picture is full and uncropped, sized within the same width and height limits, with the bubble's corner radius on the image. Group names and avatars, the time, reactions, reply and long-press, and tap-to-open stay. The unloaded box still reserves its space. A caption, or more than one image, still uses the bubble. Stickers are unchanged. Car Mode uses the same rule.
 - Web: pinned rows in the conversation list keep pin icons in one column; the time area uses a fixed width so labels like "12:00 AM", "Yesterday", and "Fri" no longer shift the pin.

@@ -88,3 +88,52 @@ func TestGoogleRefreshUpdatesNamesStatesAndRateLimits(t *testing.T) {
 		t.Fatalf("second full refresh: err=%v st=%+v", err, st)
 	}
 }
+
+func TestGoogleRefreshUsesFolderWhenStatusMissingAndDeletesNotFound(t *testing.T) {
+	t.Setenv("OPENMESSAGE_GOOGLE_AVATAR_SYNC", "off")
+	now := time.Now().UnixMicro()
+	mock := &mockGMClient{
+		conversations: map[gmproto.ListConversationsRequest_Folder][][]*gmproto.Conversation{
+			gmproto.ListConversationsRequest_INBOX: {{
+				{ConversationID: "keep", Name: "Keep", LastMessageTimestamp: now},
+			}},
+			gmproto.ListConversationsRequest_ARCHIVE: {{
+				{ConversationID: "arch", Name: "Archived elsewhere", LastMessageTimestamp: now - 1000},
+			}},
+			gmproto.ListConversationsRequest_SPAM_BLOCKED: {{
+				{ConversationID: "spam", Name: "Spam", LastMessageTimestamp: now - 2000},
+			}},
+		},
+	}
+	a := newTestApp(t, mock)
+	ms := now / 1000
+	for _, c := range []*db.Conversation{
+		{ConversationID: "keep", Name: "Keep", LastMessageTS: ms, SourcePlatform: "sms"},
+		{ConversationID: "arch", Name: "Archived elsewhere", LastMessageTS: ms - 1, SourcePlatform: "sms"},
+		{ConversationID: "spam", Name: "Spam", LastMessageTS: ms - 2, SourcePlatform: "sms"},
+		{ConversationID: "trashed", Name: "Trashed elsewhere", LastMessageTS: ms + 5, SourcePlatform: "sms"},
+	} {
+		if err := a.Store.UpsertConversation(c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := a.StartGoogleRefresh("list"); err != nil {
+		t.Fatal(err)
+	}
+	st := waitRefresh(t, a)
+	if st.Error != "" || st.Stage != "Done" {
+		t.Fatalf("status = %+v", st)
+	}
+	if c, _ := a.Store.GetConversation("arch"); c == nil || c.Tab != db.TabArchive {
+		t.Fatalf("archive folder without Status should hide the thread: %+v", c)
+	}
+	if c, _ := a.Store.GetConversation("spam"); c == nil || c.Tab != db.TabSpam {
+		t.Fatalf("spam folder without Status should hide the thread: %+v", c)
+	}
+	if a.Store.ConversationExists("trashed") {
+		t.Fatal("GetConversation not-found should drop a conversation trashed on the phone")
+	}
+	if c, _ := a.Store.GetConversation("keep"); c == nil || c.Tab != db.TabInbox {
+		t.Fatalf("inbox conversation moved: %+v", c)
+	}
+}

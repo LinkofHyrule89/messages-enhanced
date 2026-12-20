@@ -76,6 +76,7 @@ func (a *App) Backfill() error {
 	a.Logger.Info().Int("count", len(convos)).Msg("Fetched conversations")
 
 	for _, conv := range convos {
+		client.ApplyGoogleFolderStatus(conv, gmproto.ListConversationsRequest_INBOX)
 		convID := client.ConversationID(conv)
 		var prevTS int64
 		if convID != "" {
@@ -250,6 +251,7 @@ func (a *App) paginateFolder(gm GMClient, folder gmproto.ListConversationsReques
 		batchFound := 0
 		batchErrors := 0
 		for _, conv := range convos {
+			client.ApplyGoogleFolderStatus(conv, folder)
 			convID := client.ConversationID(conv)
 			if convID == "" {
 				client.LogSkippedConversation(a.Logger, conv)
@@ -495,9 +497,6 @@ func (a *App) reconcileRecentConversations(reason string) {
 	}
 
 	convos := resp.GetConversations()
-	if len(convos) == 0 {
-		return
-	}
 
 	var changed bool
 	for _, conv := range convos {
@@ -506,6 +505,7 @@ func (a *App) reconcileRecentConversations(reason string) {
 			return
 		}
 
+		client.ApplyGoogleFolderStatus(conv, gmproto.ListConversationsRequest_INBOX)
 		convID := client.ConversationID(conv)
 		if convID == "" {
 			client.LogSkippedConversation(a.Logger, conv)
@@ -536,10 +536,110 @@ func (a *App) reconcileRecentConversations(reason string) {
 		}
 	}
 
+	if a.syncGoogleFolderState(gm, clientToken, "recent_reconcile") {
+		changed = true
+	}
+
 	if changed {
 		a.emitConversationsChange()
 		a.emitMessagesChange("")
 	}
+}
+
+// resolveGoogleConversation is the live-update fallback when Google's
+// conversation event omitted archive/spam/trash status.
+func (a *App) resolveGoogleConversation(conversationID string) (*gmproto.Conversation, error) {
+	gm := a.getGMClient()
+	if gm == nil {
+		return nil, fmt.Errorf("Google Messages isn't connected")
+	}
+	return gm.GetConversation(conversationID)
+}
+
+// syncGoogleFolderState lists Archive and Spam and re-checks recent local
+// threads that disappeared from Google's folders (archived, spam, or
+// trashed on the phone). Reports whether local state changed.
+func (a *App) syncGoogleFolderState(gm GMClient, clientToken any, reason string) bool {
+	if gm == nil || a.Store == nil {
+		return false
+	}
+	seen := map[string]bool{}
+	changed := false
+	var oldestInboxMS int64
+	folders := []struct {
+		f     gmproto.ListConversationsRequest_Folder
+		count int
+		name  string
+	}{
+		{gmproto.ListConversationsRequest_INBOX, refreshInboxCount, "inbox"},
+		{gmproto.ListConversationsRequest_ARCHIVE, refreshFolderCount, "archive"},
+		{gmproto.ListConversationsRequest_SPAM_BLOCKED, refreshFolderCount, "spam"},
+	}
+	for i, fo := range folders {
+		if clientToken != nil && !a.backfillClientStillCurrent(clientToken) {
+			return changed
+		}
+		resp, err := gm.ListConversationsWithCursor(fo.count, fo.f, nil)
+		if err != nil {
+			if a.HandleGoogleAuthExpiredError(err) {
+				return changed
+			}
+			if i == 0 {
+				a.Logger.Warn().Err(err).Str("reason", reason).Msg("Folder sync: inbox list failed")
+			} else {
+				a.Logger.Warn().Err(err).Str("reason", reason).Str("folder", fo.name).Msg("Folder sync: folder list failed")
+			}
+			continue
+		}
+		for _, conv := range resp.GetConversations() {
+			client.ApplyGoogleFolderStatus(conv, fo.f)
+			id := client.ConversationID(conv)
+			if id == "" || seen[id] {
+				continue
+			}
+			seen[id] = true
+			if fo.name == "inbox" {
+				if ts := client.ConversationRecencyMS(conv); ts > 0 && (oldestInboxMS == 0 || ts < oldestInboxMS) {
+					oldestInboxMS = ts
+				}
+			}
+			if fo.name == "spam" && !a.Store.ConversationExists(id) {
+				continue
+			}
+			if err := a.storeConversation(conv); err != nil {
+				a.Logger.Warn().Err(err).Str("conv_id", id).Str("reason", reason).Msg("Folder sync: store conversation failed")
+				continue
+			}
+			changed = true
+		}
+	}
+	if oldestInboxMS == 0 {
+		return changed
+	}
+	ids, _ := a.Store.VisibleSMSConversationIDsSince(oldestInboxMS, 200)
+	checked := 0
+	for _, id := range ids {
+		if seen[id] || checked >= refreshStaleCheckMax {
+			continue
+		}
+		checked++
+		conv, err := gm.GetConversation(id)
+		if client.GoogleConversationGone(err, conv) {
+			if delErr := a.Store.DeleteConversation(id); delErr != nil {
+				a.Logger.Warn().Err(delErr).Str("conv_id", id).Msg("Folder sync: delete missing conversation failed")
+			} else {
+				changed = true
+			}
+			continue
+		}
+		if err != nil || conv == nil || client.ConversationID(conv) == "" {
+			continue
+		}
+		if err := a.storeConversation(conv); err == nil {
+			changed = true
+		}
+	}
+	return changed
 }
 
 func (a *App) reconcileRecentConversationMessages(gm GMClient, convID string, clientToken any) (bool, bool) {

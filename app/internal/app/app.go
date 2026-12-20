@@ -575,6 +575,7 @@ func (a *App) LoadAndConnect() error {
 		},
 		OnTypingChange:           a.OnTypingChange,
 		OnGoogleAvatarCandidates: a.QueueGoogleAvatarCandidates,
+		ResolveConversation:      a.resolveGoogleConversation,
 		OnRealtimeGapRecovered: func(reason string) {
 			a.StartRecentReconcile(reason)
 		},

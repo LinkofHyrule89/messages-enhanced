@@ -36,6 +36,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import com.ubermicrostudios.messagesenhanced.util.InboxFilter
 import com.ubermicrostudios.messagesenhanced.util.InboxSearch
 import com.ubermicrostudios.messagesenhanced.util.NetErrors
+import kotlinx.coroutines.delay
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -298,6 +299,29 @@ class MessagesRepository @Inject constructor(
             JsonConfig.json.parseToJsonElement(raw).jsonObject["error"]?.jsonPrimitive?.contentOrNull
         }.getOrNull()
         error(if (err.isNullOrBlank()) "$fallback (HTTP ${response.code()})." else err)
+    }
+
+    /**
+     * Ask the server to re-read Inbox/Archive/Spam from Google (scope "list"),
+     * then wait until that pass finishes so archive/spam/trash from the phone
+     * show up in the next conversation list. 429 means a recent pass already
+     * ran. Failures are ignored: the local list still loads.
+     */
+    suspend fun syncFolderState() {
+        val response = runCatchingCancellable { api.startRefresh(RefreshRequest("list")) }.getOrNull() ?: return
+        val code = response.code()
+        response.body()?.close()
+        response.errorBody()?.close()
+        if (code != 200 && code != 202) return
+        repeat(24) {
+            delay(500)
+            val status = runCatchingCancellable { api.refreshStatus() }.getOrNull() ?: return
+            val raw = (if (status.isSuccessful) status.body() else status.errorBody())?.string().orEmpty()
+            val running = runCatchingCancellable {
+                JsonConfig.json.parseToJsonElement(raw).jsonObject["running"]?.jsonPrimitive?.booleanOrNull
+            }.getOrNull() ?: false
+            if (!running) return
+        }
     }
 
     /** POST /api/app/refresh {"scope":"all"}. The string is the message to show. */

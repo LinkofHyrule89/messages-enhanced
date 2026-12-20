@@ -196,6 +196,7 @@ func (a *App) refreshFromGoogle(scope string) error {
 			if !a.backfillClientStillCurrent(token) {
 				return errors.New("Google Messages disconnected during refresh")
 			}
+			client.ApplyGoogleFolderStatus(conv, fo.f)
 			id := client.ConversationID(conv)
 			if id == "" || seen[id] {
 				if id == "" {
@@ -238,6 +239,14 @@ func (a *App) refreshFromGoogle(scope string) error {
 			}
 			checked++
 			conv, err := gm.GetConversation(id)
+			if client.GoogleConversationGone(err, conv) {
+				if delErr := a.Store.DeleteConversation(id); delErr != nil {
+					a.Logger.Warn().Err(delErr).Str("conv_id", id).Msg("Google refresh: delete missing conversation failed")
+				} else {
+					stored++
+				}
+				continue
+			}
 			if err != nil || conv == nil || client.ConversationID(conv) == "" {
 				continue
 			}

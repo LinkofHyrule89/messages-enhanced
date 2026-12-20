@@ -94,6 +94,7 @@ type LinkPreviewService struct {
 	allowPrivateHosts bool
 	now               func() time.Time
 	cleanupEvery      time.Duration
+	fxTwitterBase     string
 
 	mu    sync.Mutex
 	cache map[string]linkPreviewCacheEntry
@@ -108,12 +109,13 @@ type LinkPreviewService struct {
 
 func NewLinkPreviewService(logger zerolog.Logger) *LinkPreviewService {
 	s := &LinkPreviewService{
-		logger:       logger,
-		ttl:          linkPreviewSuccessTTL,
-		failureTTL:   linkPreviewFailureTTL,
-		maxEntries:   256,
-		cleanupEvery: linkPreviewCleanupEvery,
-		cache:        make(map[string]linkPreviewCacheEntry),
+		logger:        logger,
+		ttl:           linkPreviewSuccessTTL,
+		failureTTL:    linkPreviewFailureTTL,
+		maxEntries:    256,
+		cleanupEvery:  linkPreviewCleanupEvery,
+		fxTwitterBase: "https://api.fxtwitter.com",
+		cache:         make(map[string]linkPreviewCacheEntry),
 		images: previewImageCache{
 			mem:     make(map[string]*previewImageEntry),
 			disk:    make(map[string]diskPreviewImage),
@@ -285,6 +287,19 @@ func (s *LinkPreviewService) Fetch(ctx context.Context, rawURL string) (*LinkPre
 		if preview.Title != "YouTube" {
 			s.store(normalizedURL, preview)
 		}
+		s.prewarmPreviewImage(preview.ImageURL)
+		return cloneLinkPreview(preview), nil
+	}
+
+	if user, id := twitterStatusRef(parsedURL); id != "" {
+		preview, err := s.fetchTwitter(ctx, normalizedURL, parsedURL, user, id)
+		if err != nil {
+			if cacheablePreviewFailure(err) {
+				s.storeFailure(normalizedURL, err)
+			}
+			return nil, err
+		}
+		s.store(normalizedURL, preview)
 		s.prewarmPreviewImage(preview.ImageURL)
 		return cloneLinkPreview(preview), nil
 	}
@@ -1057,4 +1072,141 @@ func (s *LinkPreviewService) fetchYouTube(ctx context.Context, link, id string) 
 		}
 	}
 	return preview
+}
+
+var (
+	twitterStatusIDPattern = regexp.MustCompile(`^[0-9]{1,20}$`)
+	twitterUserPattern     = regexp.MustCompile(`^[A-Za-z0-9_]{1,15}$`)
+)
+
+func twitterHost(host string) bool {
+	switch strings.ToLower(host) {
+	case "x.com", "www.x.com", "mobile.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com":
+		return true
+	default:
+		return false
+	}
+}
+
+// twitterStatusRef returns the screen name and status id for x.com / twitter.com
+// post URLs, including /i/web/status/<id>. Other paths are not status links.
+func twitterStatusRef(u *url.URL) (user, id string) {
+	if u == nil || !twitterHost(u.Hostname()) {
+		return "", ""
+	}
+	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
+	if len(parts) >= 4 && parts[0] == "i" && parts[1] == "web" && parts[2] == "status" && twitterStatusIDPattern.MatchString(parts[3]) {
+		return "i", parts[3]
+	}
+	if len(parts) >= 3 && parts[1] == "status" && twitterUserPattern.MatchString(parts[0]) && twitterStatusIDPattern.MatchString(parts[2]) {
+		return parts[0], parts[2]
+	}
+	return "", ""
+}
+
+type fxTwitterMedia struct {
+	URL          string `json:"url"`
+	ThumbnailURL string `json:"thumbnail_url"`
+	Width        int    `json:"width"`
+	Height       int    `json:"height"`
+}
+
+type fxTwitterResponse struct {
+	Code  int `json:"code"`
+	Tweet *struct {
+		Text   string `json:"text"`
+		Author struct {
+			Name       string `json:"name"`
+			ScreenName string `json:"screen_name"`
+		} `json:"author"`
+		Media *struct {
+			Photos []fxTwitterMedia `json:"photos"`
+			Videos []fxTwitterMedia `json:"videos"`
+		} `json:"media"`
+	} `json:"tweet"`
+}
+
+// fetchTwitter builds a preview from api.fxtwitter.com. Direct x.com HTML is
+// an empty JS shell with no Open Graph tags.
+func (s *LinkPreviewService) fetchTwitter(ctx context.Context, link string, parsed *url.URL, user, id string) (*LinkPreview, error) {
+	base := strings.TrimRight(s.fxTwitterBase, "/")
+	if base == "" {
+		base = "https://api.fxtwitter.com"
+	}
+	if user == "" {
+		user = "i"
+	}
+	endpoint := base + "/" + url.PathEscape(user) + "/status/" + url.PathEscape(id)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrNoLinkPreview, err)
+	}
+	req.Header.Set("User-Agent", "OpenMessage/1.0 (+https://openmessage.ai)")
+	req.Header.Set("Accept", "application/json")
+	resp, err := s.client.Do(req)
+	if err != nil {
+		s.logFetchFailure("page", endpoint, 0, err)
+		return nil, previewTransportError("fetch twitter preview", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		s.logFetchFailure("page", endpoint, resp.StatusCode, nil)
+		return nil, fmt.Errorf("%w: twitter api status %d", ErrNoLinkPreview, resp.StatusCode)
+	}
+	var payload fxTwitterResponse
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 256<<10)).Decode(&payload); err != nil {
+		s.logFetchFailure("page", endpoint, resp.StatusCode, err)
+		return nil, fmt.Errorf("%w: twitter api decode", ErrNoLinkPreview)
+	}
+	if payload.Tweet == nil || (payload.Code != 0 && payload.Code != http.StatusOK) {
+		return nil, ErrNoLinkPreview
+	}
+	tweet := payload.Tweet
+	name := strings.TrimSpace(tweet.Author.Name)
+	screen := strings.TrimSpace(tweet.Author.ScreenName)
+	title := name
+	if screen != "" {
+		if title != "" {
+			title = title + " (@" + screen + ")"
+		} else {
+			title = "@" + screen
+		}
+	}
+	if title == "" {
+		title = "X"
+	}
+	preview := &LinkPreview{
+		URL:         link,
+		Title:       truncatePreviewText(title, 180),
+		Description: truncatePreviewText(tweet.Text, 320),
+		SiteName:    "X",
+		IconURL:     "https://abs.twimg.com/favicons/twitter.3.ico",
+		Domain:      "x.com",
+	}
+	if parsed != nil && parsed.Hostname() != "" {
+		preview.Domain = strings.TrimPrefix(strings.ToLower(parsed.Hostname()), "www.")
+		preview.Domain = strings.TrimPrefix(preview.Domain, "mobile.")
+	}
+	if tweet.Media != nil {
+		if len(tweet.Media.Videos) > 0 {
+			video := tweet.Media.Videos[0]
+			preview.IsVideo = true
+			if strings.HasPrefix(video.ThumbnailURL, "https://") {
+				preview.ImageURL = video.ThumbnailURL
+			} else if strings.HasPrefix(video.URL, "https://") {
+				preview.ImageURL = video.URL
+			}
+			preview.ImageWidth, preview.ImageHeight = video.Width, video.Height
+		} else if len(tweet.Media.Photos) > 0 {
+			photo := tweet.Media.Photos[0]
+			if strings.HasPrefix(photo.URL, "https://") {
+				preview.ImageURL = photo.URL
+			}
+			preview.ImageWidth, preview.ImageHeight = photo.Width, photo.Height
+		}
+	}
+	if preview.Title == "" && preview.Description == "" && preview.ImageURL == "" {
+		return nil, ErrNoLinkPreview
+	}
+	return preview, nil
 }

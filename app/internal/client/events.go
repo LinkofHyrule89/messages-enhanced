@@ -46,6 +46,9 @@ type EventHandler struct {
 	OnTypingChange           func(conversationID, senderName, senderNumber string, typing bool)
 	OnGoogleAvatarCandidates func([]db.ContactAvatarCandidate)
 	OnPhoneRespondingChange  func(bool)
+	// ResolveConversation asks Google for the current conversation when a
+	// live update omitted folder/status (archive, spam, trash).
+	ResolveConversation func(conversationID string) (*gmproto.Conversation, error)
 
 	cookieSaveMu     sync.Mutex
 	nextCookieSaveAt time.Time
@@ -363,6 +366,19 @@ func (h *EventHandler) handleConversation(conv *gmproto.Conversation) {
 
 func (h *EventHandler) storeConversation(conv *gmproto.Conversation) bool {
 	convID := ConversationID(conv)
+	if convID != "" && ConversationStatusUnknown(conv) && h.ResolveConversation != nil {
+		resolved, err := h.ResolveConversation(convID)
+		if GoogleConversationGone(err, resolved) {
+			if err := h.Store.DeleteConversation(convID); err != nil {
+				h.Logger.Warn().Err(err).Str("conv_id", convID).Msg("Failed to delete conversation removed in Google Messages")
+			}
+			return true
+		}
+		if err == nil && resolved != nil && ConversationID(resolved) != "" {
+			conv = resolved
+			convID = ConversationID(conv)
+		}
+	}
 	if GoogleConversationDeleted(conv) {
 		// Deleted on the phone / from the car page: drop the local copy
 		// instead of re-creating it from this update.
