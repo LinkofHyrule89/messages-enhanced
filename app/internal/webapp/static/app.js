@@ -5806,7 +5806,9 @@
     sse.lastEvent = Date.now();
     var ev; try { ev = JSON.parse(e.data); } catch (x) { return; }
     var type = ev.type || e.type;
-    if (type === "conversations" || type === "messages") scheduleRefresh(ev.conversation_id);
+    if (type === "conversations" || type === "messages") {
+      scheduleRefresh(ev.conversation_id);
+    }
     else if (type === "typing") setTyping(ev.conversation_id, ev.sender_number || ev.sender_name, ev.sender_name, !!ev.typing);
   }
   function connectEvents() {
@@ -5818,7 +5820,7 @@
       var reconnect = sse.openedAt > 0;
       sse.openedAt = Date.now(); fetchTyping();
       // Events sent while the stream was down are lost: catch up.
-      if (reconnect) { loadConversations(); if (state.current) loadMessages(false, true); checkVersion(true); }
+      if (reconnect) { loadConversations(); refreshOnLoad(); if (state.current) loadMessages(false, true); checkVersion(true); }
     };
     es.onerror = function () { /* browser retries automatically */ };
   }
@@ -5864,7 +5866,7 @@
     if (streamLive()) return;
     if (es && es.readyState === 1 && Date.now() - sse.openedAt < SSE_GRACE_MS) return; // just opened
     if (state.current) loadMessages(false, true);
-    if (pollTick++ % 2 === 0) loadConversations();
+    if (pollTick++ % 2 === 0) { refreshOnLoad(); loadConversations(); }
   }
   // After a send: re-check the open conversation until the bubble leaves
   // "Sending…" (Google's copy replaced the placeholder), even if live
@@ -6052,7 +6054,8 @@
   function refreshOnLoad() {
     refreshPost("list").then(function (st) {
       noteAvatarVersion(st.avatar_version);
-      if (st._status === 202) syncState.polling = setTimeout(function () { pollRefresh(false); }, 3000);
+      if (st._status === 202 || st.running) syncState.polling = setTimeout(function () { pollRefresh(false); }, 1500);
+      else loadConversations();
     }).catch(function () {});
   }
   function refreshEverything() {
@@ -6845,6 +6848,7 @@
       checkAvatarVersion(false);
       checkVersion();
       loadThemes(); onPageResume();
+      refreshOnLoad();
       loadConversations();
       if (state.current) loadMessages(false, true);
     });

@@ -39,6 +39,7 @@ func (a *App) BeginGoogleGeneration(cli *client.Client) *GoogleGeneration {
 		},
 		OnTypingChange:           a.OnTypingChange,
 		OnGoogleAvatarCandidates: a.QueueGoogleAvatarCandidates,
+		ResolveConversation:      a.resolveGoogleConversation,
 		OnRealtimeGapRecovered: func(reason string) {
 			a.StartRecentReconcile(reason)
 		},

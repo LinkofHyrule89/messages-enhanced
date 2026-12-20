@@ -1,5 +1,10 @@
 # Changelog
 
+## android-v0.8.10
+
+- Archive, spam, and trash changes made on the phone now sync when the app opens or the conversation list is pulled to refresh. The server re-reads those Google folders; the app then reloads the inbox. No background connection.
+- versionCode 52.
+
 ## android-v0.8.9
 
 - @mention pills stay high contrast on dark and light bubbles. Reaction badges sit on the corner of the bubble instead of inside it.

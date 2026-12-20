@@ -132,7 +132,7 @@ class ConversationsViewModel @Inject constructor(
             } else {
                 _state.update { it.copy(ready = true) }
             }
-            refresh(initial = true)
+            refresh(initial = true, syncFolders = true)
         }
         viewModelScope.launch { runCatchingCancellable { themes.refresh() } }
         viewModelScope.launch {
@@ -158,7 +158,7 @@ class ConversationsViewModel @Inject constructor(
         failures.onForeground()
         clearNetworkError()
         refreshProfile(force = false)
-        refresh()
+        refresh(syncFolders = true)
     }
 
     fun saveListScroll(state: Parcelable?) {
@@ -397,7 +397,7 @@ class ConversationsViewModel @Inject constructor(
      * Background refreshes (polling, events, list-changed) never show a spinner;
      * only first load ([initial]) and a user pull ([userInitiated]) do.
      */
-    fun refresh(initial: Boolean = false, userInitiated: Boolean = false) {
+    fun refresh(initial: Boolean = false, userInitiated: Boolean = false, syncFolders: Boolean = userInitiated) {
         val gen = ++refreshGen
         val cacheGen = inboxCache.generation()
         viewModelScope.launch {
@@ -406,6 +406,9 @@ class ConversationsViewModel @Inject constructor(
                     loading = initial && it.conversations.isEmpty(),
                     refreshing = userInitiated,
                 )
+            }
+            if (syncFolders) {
+                runCatchingCancellable { messages.syncFolderState() }
             }
             runCatchingCancellable { withResumeRetry { messages.conversations() } }
                 .onSuccess { list ->

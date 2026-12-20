@@ -208,6 +208,9 @@ interface MessagesApi {
     @PUT("/api/app/settings")
     suspend fun putSettings(@Body body: JsonObject): SettingsEnvelope
 
+    @GET("/api/app/refresh")
+    suspend fun refreshStatus(): Response<ResponseBody>
+
     @POST("/api/app/refresh")
     suspend fun startRefresh(@Body body: RefreshRequest): Response<ResponseBody>
 
