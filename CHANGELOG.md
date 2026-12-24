@@ -1,5 +1,9 @@
 # Changelog
 
+## android-v0.8.11
+
+- Android: message notifications are de-duplicated across FCM retries, show immediately, and clear when the chat is opened from the notification or from the inbox. Tapping a notification opens that conversation and marks it read. versionCode 53.
+
 ## android-v0.8.10
 
 - Android: archive, spam, and trash changes made on the phone sync when the app opens or the conversation list is pulled to refresh. versionCode 52.

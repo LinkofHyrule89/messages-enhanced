@@ -14,6 +14,7 @@ import com.ubermicrostudios.messagesenhanced.data.net.TypingTracker
 import com.ubermicrostudios.messagesenhanced.data.repo.MessagesRepository
 import com.ubermicrostudios.messagesenhanced.data.repo.ThemeRepository
 import com.ubermicrostudios.messagesenhanced.push.ConversationNotifications
+import com.ubermicrostudios.messagesenhanced.push.ConversationRead
 import com.ubermicrostudios.messagesenhanced.data.model.GifPage
 import com.ubermicrostudios.messagesenhanced.util.ComposerPlan
 import com.ubermicrostudios.messagesenhanced.util.ConversationEncryption
@@ -185,8 +186,10 @@ class ThreadViewModel @Inject constructor(
             draftCut = null
         }
         if (conversationId.isNotBlank()) {
+            conversationNotifications.setForegroundConversation(conversationId)
             conversationNotifications.dismiss(conversationId)
             inboxCache.touch(conversationId)
+            markReadNow(conversationId)
         }
         val cached = if (changed && conversationId.isNotBlank()) inboxCache.peekMessages(conversationId) else null
         _state.update {
@@ -229,7 +232,7 @@ class ThreadViewModel @Inject constructor(
             lastReadMarkedTs = 0L
         }
         applyAppearance(conversationId)
-        refresh(markRead = true)
+        refresh(markRead = false)
         loadStars(conversationId)
         loadMeta(conversationId)
         watchTyping(conversationId, isGroup)
@@ -244,6 +247,9 @@ class ThreadViewModel @Inject constructor(
         clearNetworkError()
         val id = _state.value.conversationId
         if (id.isNotBlank()) {
+            conversationNotifications.setForegroundConversation(id)
+            conversationNotifications.dismiss(id)
+            markReadNow(id)
             refresh(markRead = false)
             loadMeta(id)
             loadStars(id)
@@ -274,6 +280,21 @@ class ThreadViewModel @Inject constructor(
 
     fun onPause() {
         foreground = false
+        conversationNotifications.clearForegroundConversation(_state.value.conversationId)
+    }
+
+    /** Local notification clear plus the server mark-read call. Independent of the message fetch. */
+    private fun markReadNow(conversationId: String) {
+        viewModelScope.launch {
+            ConversationRead.apply(
+                conversationId = conversationId,
+                dismiss = { conversationNotifications.dismiss(it) },
+                markRead = { messagesRepo.markRead(it) },
+            )
+            if (_state.value.conversationId == conversationId) {
+                effect(ThreadEffect.ListChanged)
+            }
+        }
     }
 
     fun refresh(markRead: Boolean = false) {
@@ -313,8 +334,11 @@ class ThreadViewModel @Inject constructor(
                     ) {
                         lastReadMarkedTs = maxOf(lastReadMarkedTs, newestIncoming)
                         launch {
-                            messagesRepo.markRead(id)
-                            conversationNotifications.dismiss(id)
+                            ConversationRead.apply(
+                                conversationId = id,
+                                dismiss = { conversationNotifications.dismiss(it) },
+                                markRead = { messagesRepo.markRead(it) },
+                            )
                             effect(ThreadEffect.ListChanged)
                         }
                     }
@@ -1090,6 +1114,7 @@ class ThreadViewModel @Inject constructor(
     }
 
     override fun onCleared() {
+        conversationNotifications.clearForegroundConversation(_state.value.conversationId)
         _state.value.pending.forEach { File(it.path).delete() }
         _state.value.messages.forEach { row ->
             if (row.localPreview.startsWith("/")) File(row.localPreview).delete()

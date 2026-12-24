@@ -53,6 +53,20 @@ class ConversationNotifications @Inject constructor(
     private val postLock = Any()
     private val iconCache = ConcurrentHashMap<String, Bitmap>()
 
+    @Volatile
+    private var foregroundConversationId: String = ""
+
+    /** The chat currently on screen. Incoming pushes for it are marked read, not shown. */
+    fun setForegroundConversation(conversationId: String) {
+        foregroundConversationId = conversationId.trim()
+    }
+
+    fun clearForegroundConversation(conversationId: String) {
+        if (foregroundConversationId == conversationId.trim()) {
+            foregroundConversationId = ""
+        }
+    }
+
     suspend fun showIncoming(data: Map<String, String>): Boolean {
         if (MessageNotificationPayload.conversationKey(data).isBlank()) return false
         if (!MessagingService.notificationsGranted(context)) return true
@@ -63,28 +77,55 @@ class ConversationNotifications @Inject constructor(
             hideBody = prefs.hideMessageText,
             hiddenBody = context.getString(R.string.notif_public_title),
         ) ?: return false
-        store.update {
-            MessageNotificationHistory.append(
-                threads = it,
-                conversationId = incoming.conversationId,
-                title = incoming.title,
-                isGroup = incoming.isGroup,
-                line = incoming.line,
-                groupAvatarUrl = incoming.groupAvatarUrl,
-                source = incoming.source,
-                legacyTag = incoming.legacyTag,
-                mentionedBy = incoming.mentionedBy,
-            )
+        val messageId = incoming.line.messageId
+        val existing = store.snapshot().firstOrNull { it.conversationId == incoming.conversationId }
+        val duplicate = (messageId.isNotBlank() && store.wasShown(messageId)) ||
+            (existing != null && MessageNotificationHistory.alreadyShown(existing.lines, incoming.line))
+        if (!duplicate) {
+            store.update {
+                MessageNotificationHistory.append(
+                    threads = it,
+                    conversationId = incoming.conversationId,
+                    title = incoming.title,
+                    isGroup = incoming.isGroup,
+                    line = incoming.line,
+                    groupAvatarUrl = incoming.groupAvatarUrl,
+                    source = incoming.source,
+                    legacyTag = incoming.legacyTag,
+                    mentionedBy = incoming.mentionedBy,
+                )
+            }
         }
-        val thread = store.snapshot().firstOrNull { it.conversationId == incoming.conversationId } ?: return true
-        val icons = loadIcons(iconUrls(thread))
+        if (incoming.conversationId == foregroundConversationId) {
+            if (messageId.isNotBlank()) store.markShown(messageId)
+            dismiss(incoming.conversationId)
+            return true
+        }
+        val thread = store.snapshot().firstOrNull { it.conversationId == incoming.conversationId }
+        if (thread == null) {
+            if (messageId.isNotBlank()) store.markShown(messageId)
+            return true
+        }
+        // Post immediately with whatever avatars are already cached. Waiting on
+        // the network here delayed the heads-up by up to ICON_TIMEOUT_MS.
+        val cached = cachedIcons(iconUrls(thread))
         synchronized(postLock) {
             val current = store.snapshot()
             val fresh = current.firstOrNull { it.conversationId == incoming.conversationId } ?: return@synchronized
             MessagingService.ensureChannels(context)
             cancelLegacy(fresh)
-            postConversation(fresh, icons, silent = false)
+            postConversation(fresh, cached, silent = duplicate)
             postSummary(current)
+        }
+        if (messageId.isNotBlank()) store.markShown(messageId)
+        val icons = loadIcons(iconUrls(thread))
+        if (icons.isNotEmpty() && icons != cached) {
+            synchronized(postLock) {
+                val current = store.snapshot()
+                val fresh = current.firstOrNull { it.conversationId == incoming.conversationId } ?: return@synchronized
+                postConversation(fresh, icons, silent = true)
+                postSummary(current)
+            }
         }
         return true
     }
@@ -455,6 +496,15 @@ class ConversationNotifications @Inject constructor(
             NotificationManagerCompat.from(context).notify(id, notification)
         } catch (_: SecurityException) {
         }
+    }
+
+    private fun cachedIcons(urls: List<String>): Map<String, Bitmap> {
+        if (urls.isEmpty()) return emptyMap()
+        val found = LinkedHashMap<String, Bitmap>()
+        for (url in urls) {
+            iconCache[url]?.let { found[url] = it }
+        }
+        return found
     }
 
     private fun iconUrls(thread: NotifThread): List<String> {

@@ -40,16 +40,23 @@ class MessagingService : FirebaseMessagingService() {
             "alert" -> showSimple(data)
             "message", "test" -> {
                 val shown = runBlocking(Dispatchers.IO) { notifications.showIncoming(data) }
-                if (!shown) showSimple(data)
+                // Conversation pushes are fully handled above (including
+                // duplicates). The simple path is only for a test or a
+                // payload with no conversation id, so a failed parse cannot
+                // post a second notification beside the MessagingStyle one.
+                if (!shown && (data["type"] == "test" || MessageNotificationPayload.conversationKey(data).isBlank())) {
+                    showSimple(data)
+                }
             }
         }
     }
 
     private fun clear(data: Map<String, String>) {
-        val key = MessageNotificationPayload.conversationKey(data)
+        val conv = data["conv"]?.trim().orEmpty().ifBlank { data["conversation_id"]?.trim().orEmpty() }
         val tag = data["tag"].orEmpty()
-        if (key.isNotEmpty()) notifications.dismiss(key)
-        if (tag.isNotEmpty() && tag != key) {
+        if (conv.isNotEmpty()) notifications.dismiss(conv)
+        else if (tag.isNotEmpty()) notifications.dismiss(tag)
+        if (tag.isNotEmpty() && tag != conv) {
             NotificationManagerCompat.from(this).cancel(tag, NOTIF_ID)
         }
     }

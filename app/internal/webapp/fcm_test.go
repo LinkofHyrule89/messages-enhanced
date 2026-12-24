@@ -92,7 +92,7 @@ func TestFCMSenderHTTP(t *testing.T) {
 	}))
 	defer srv.Close()
 	f := &fcmSender{email: "sa@example.com", key: key, tokenURI: srv.URL + "/token", sendBase: srv.URL + "/send", http: srv.Client()}
-	payload, _ := json.Marshal(notification{Title: "T", Body: "B", Tag: "conv-1", Conv: "c", TS: 42, Type: "message"})
+	payload, _ := json.Marshal(notification{Title: "T", Body: "B", Tag: "conv-1", Conv: "c", TS: 42, Type: "message", MessageID: "m1"})
 	st, err := f.send(context.Background(), "tok", payload)
 	if err != nil || st != 200 {
 		t.Fatalf("send: %d %v", st, err)
@@ -100,6 +100,16 @@ func TestFCMSenderHTTP(t *testing.T) {
 	data := got["message"].(map[string]any)["data"].(map[string]any)
 	if data["title"] != "T" || data["ts"] != "42" || data["type"] != "message" {
 		t.Fatalf("data %v", data)
+	}
+	android := got["message"].(map[string]any)["android"].(map[string]any)
+	if android["priority"] != "HIGH" {
+		t.Fatalf("android priority %v", android["priority"])
+	}
+	if android["collapse_key"] != "msg-m1" {
+		t.Fatalf("collapse_key %v", android["collapse_key"])
+	}
+	if data["message_id"] != "m1" {
+		t.Fatalf("message_id %v", data["message_id"])
 	}
 	if st, _ := f.send(context.Background(), "stale", payload); st != 404 {
 		t.Fatalf("stale token should map to 404, got %d", st)

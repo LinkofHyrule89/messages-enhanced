@@ -191,7 +191,7 @@ func TestNotifierIncomingOnlyDedupedAndPerDevicePrivacy(t *testing.T) {
 		t.Fatalf("want 2 pushes, got %+v", *sent)
 	}
 	for _, s := range *sent {
-		if s.n.Title != "Ann · Family" || s.n.Tag != pushTag("c1") || s.n.URL != "/app/?c=c1" || s.n.Conv != "c1" {
+		if s.n.Title != "Ann · Family" || s.n.Tag != pushTag("c1") || s.n.URL != "/app/?c=c1" || s.n.Conv != "c1" || s.n.MessageID != "m2" {
 			t.Fatalf("payload: %+v", s.n)
 		}
 		switch s.endpoint {
@@ -365,6 +365,56 @@ func TestPushConfigWithoutHub(t *testing.T) {
 	h.ServeHTTP(rr, req)
 	if rr.Code != 200 || !strings.Contains(rr.Body.String(), `"available":false`) {
 		t.Fatalf("%d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func TestSeenMessagesSurviveHubRestart(t *testing.T) {
+	now := time.Now()
+	src := &fakeSource{conv: PushConversation{Name: "Ada"}}
+	h, sent, mu, dir := newTestHub(t, src)
+	p, a := testKeys(t)
+	if _, err := h.Subscribe(PushSubscription{Endpoint: "https://push.example.com/seen", Keys: keysOf(p, a)}, nil); err != nil {
+		t.Fatal(err)
+	}
+	src.mu.Lock()
+	src.msgs = []PushMessage{{ID: "m-restart", SenderName: "Ada", Body: "hi", TimestampMS: now.UnixMilli()}}
+	src.mu.Unlock()
+	h.MessagesChanged("c1")
+	waitPush(h)
+	mu.Lock()
+	if len(*sent) != 1 {
+		t.Fatalf("first send: %+v", *sent)
+	}
+	mu.Unlock()
+
+	h2 := NewPushHub()
+	h2.debounce = 5 * time.Millisecond
+	var mu2 sync.Mutex
+	var sent2 []sentPush
+	h2.send = func(ctx context.Context, sub *PushSubscription, payload []byte) (int, error) {
+		var n notification
+		_ = json.Unmarshal(payload, &n)
+		mu2.Lock()
+		sent2 = append(sent2, sentPush{sub.Endpoint, n})
+		mu2.Unlock()
+		return http.StatusCreated, nil
+	}
+	if err := h2.Open(dir, src.get, zerolog.Nop()); err != nil {
+		t.Fatal(err)
+	}
+	h2.MessagesChanged("c1")
+	waitPush(h2)
+	if len(sent2) != 0 {
+		t.Fatalf("restart re-notified a seen message: %+v", sent2)
+	}
+}
+
+func TestFCMCollapseKeyPrefersMessageID(t *testing.T) {
+	if got := fcmCollapseKey(map[string]string{"type": "message", "message_id": "m9", "tag": "conv-1"}); got != "msg-m9" {
+		t.Fatalf("got %q", got)
+	}
+	if got := fcmCollapseKey(map[string]string{"type": "clear", "tag": "conv-1", "conv": "c1"}); got != "clear-conv-1" {
+		t.Fatalf("clear key %q", got)
 	}
 }
 

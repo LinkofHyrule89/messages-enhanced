@@ -200,10 +200,14 @@ func (f *fcmSender) send(ctx context.Context, token string, payload []byte) (int
 	if data["type"] == "" {
 		data["type"] = "message"
 	}
+	android := map[string]any{"priority": "HIGH", "ttl": "21600s"}
+	if key := fcmCollapseKey(data); key != "" {
+		android["collapse_key"] = key
+	}
 	body, _ := json.Marshal(map[string]any{"message": map[string]any{
 		"token":   token,
 		"data":    data,
-		"android": map[string]any{"priority": "HIGH", "ttl": "21600s"},
+		"android": android,
 	}})
 	at, err := f.accessToken(ctx)
 	if err != nil {
@@ -230,6 +234,32 @@ func (f *fcmSender) send(ctx context.Context, token string, payload []byte) (int
 		return http.StatusNotFound, nil
 	}
 	return resp.StatusCode, fmt.Errorf("FCM HTTP %d", resp.StatusCode)
+}
+
+// fcmCollapseKey collapses retries of the same message (or the same clear)
+// without dropping a later, different message in the same conversation.
+func fcmCollapseKey(data map[string]string) string {
+	switch data["type"] {
+	case "clear":
+		if tag := strings.TrimSpace(data["tag"]); tag != "" {
+			return "clear-" + tag
+		}
+		if conv := strings.TrimSpace(data["conv"]); conv != "" {
+			return "clear-" + conv
+		}
+	case "alert", "test":
+		if tag := strings.TrimSpace(data["tag"]); tag != "" {
+			return data["type"] + "-" + tag
+		}
+		return data["type"]
+	}
+	if id := strings.TrimSpace(data["message_id"]); id != "" {
+		return "msg-" + id
+	}
+	if tag := strings.TrimSpace(data["tag"]); tag != "" {
+		return tag
+	}
+	return strings.TrimSpace(data["conv"])
 }
 
 // fcmTokenGone: 404 / UNREGISTERED, or INVALID_ARGUMENT about the token.
