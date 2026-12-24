@@ -22,6 +22,7 @@ data class NotifLine(
     val timestampMs: Long = 0L,
     val fromMe: Boolean = false,
     val avatarUrl: String = "",
+    val messageId: String = "",
 )
 
 /** Unread messages still shown for one conversation. Newest conversation is first in the list. */
@@ -84,6 +85,9 @@ object MessageNotificationHistory {
     ): List<NotifThread> {
         if (conversationId.isBlank()) return threads
         val existing = threads.firstOrNull { it.conversationId == conversationId }
+        if (existing != null && alreadyShown(existing.lines, line)) {
+            return threads
+        }
         val updated = NotifThread(
             conversationId = conversationId,
             title = title.ifBlank { existing?.title.orEmpty() },
@@ -131,6 +135,27 @@ object MessageNotificationHistory {
             ),
             max = max,
         )
+    }
+
+    /**
+     * True when [line] is already in [lines]: same message id, or the same
+     * incoming sender/text/timestamp when the payload had no id (FCM retry of
+     * an older server).
+     */
+    fun alreadyShown(lines: List<NotifLine>, line: NotifLine): Boolean {
+        if (line.fromMe) return false
+        val id = line.messageId.trim()
+        if (id.isNotEmpty() && lines.any { it.messageId == id }) return true
+        // Fallback for a retry whose payload had no id, or a line stored
+        // before message ids were kept. Two different ids are never merged.
+        return lines.any {
+            !it.fromMe &&
+                (id.isEmpty() || it.messageId.isBlank()) &&
+                it.senderKey == line.senderKey &&
+                it.text == line.text &&
+                it.timestampMs == line.timestampMs &&
+                it.timestampMs > 0L
+        }
     }
 
     fun clear(threads: List<NotifThread>, conversationId: String): List<NotifThread> {
@@ -303,6 +328,7 @@ object MessageNotificationPayload {
             else -> rawBody
         }
         val timestamp = first(data, "ts", "timestamp").toLongOrNull()?.takeIf { it > 0L } ?: nowMs
+        val messageId = first(data, "message_id", "messageId", "msg_id")
         val source = first(data, "source", "source_platform").ifBlank { "sms" }
         val group = isGroupConversation(first(data, "group", "is_group", "isGroup"), titleRaw, personRaw)
         val phone = first(data, "phone", "sender_number", "number")
@@ -331,6 +357,7 @@ object MessageNotificationPayload {
                 timestampMs = timestamp,
                 fromMe = false,
                 avatarUrl = avatar,
+                messageId = messageId,
             ),
             groupAvatarUrl = if (group) groupAvatarUrl(origin, conversationId, source) else "",
             legacyTag = first(data, "tag"),

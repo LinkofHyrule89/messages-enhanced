@@ -28,5 +28,6 @@ class MentionNotificationTest {
         var t = MessageNotificationHistory.append(emptyList(), "c1", "Test Group", true, n.line, mentionedBy = "Alex Example")
         t = MessageNotificationHistory.append(t, "c1", "Test Group", true, n.line)
         assertEquals("Alex Example", t.first().mentionedBy)
+        assertEquals(1, t.first().lines.size)
     }
 }

@@ -10,6 +10,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.ubermicrostudios.messagesenhanced.databinding.ActivityLoginBinding
+import com.ubermicrostudios.messagesenhanced.push.NotificationOpen
 import com.ubermicrostudios.messagesenhanced.ui.Insets
 import com.ubermicrostudios.messagesenhanced.ui.conversations.ConversationsActivity
 import com.ubermicrostudios.messagesenhanced.update.UpdateChecker
@@ -53,9 +54,18 @@ class LoginActivity : AppCompatActivity() {
                     binding.signIn.text = if (state.busy) "Signing in…" else "Sign in"
                     binding.error.text = state.error.orEmpty()
                     if (state.loggedIn) {
+                        val extras = mapOf(
+                            NotificationOpen.EXTRA_CONV to intent?.getStringExtra(NotificationOpen.EXTRA_CONV),
+                            NotificationOpen.EXTRA_CONVERSATION_ID to intent?.getStringExtra(NotificationOpen.EXTRA_CONVERSATION_ID),
+                        )
+                        val conv = NotificationOpen.conversationId(intent?.action, extras)
                         startActivity(
                             Intent(this@LoginActivity, ConversationsActivity::class.java).apply {
                                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+                                if (conv.isNotBlank()) {
+                                    action = ConversationsActivity.ACTION_OPEN_THREAD
+                                    putExtra(ConversationsActivity.EXTRA_CONV, conv)
+                                }
                             },
                         )
                         finish()

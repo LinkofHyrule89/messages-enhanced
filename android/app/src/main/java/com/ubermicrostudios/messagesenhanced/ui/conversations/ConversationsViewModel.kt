@@ -150,6 +150,22 @@ class ConversationsViewModel @Inject constructor(
         _state.update { it.copy(selectedId = id) }
     }
 
+    /** Clears the unread badge immediately, then marks the conversation read on the server. */
+    fun markConversationRead(conversationId: String) {
+        val id = conversationId.trim()
+        if (id.isEmpty()) return
+        _state.update { state ->
+            state.copy(
+                conversations = state.conversations.map { conv ->
+                    if (conv.conversationId == id && conv.unreadCount != 0) conv.copy(unreadCount = 0) else conv
+                },
+            )
+        }
+        viewModelScope.launch {
+            runCatchingCancellable { messages.markRead(id) }
+        }
+    }
+
     fun onResume() {
         if (auth.hasSession()) {
             sse.ensureStarted()

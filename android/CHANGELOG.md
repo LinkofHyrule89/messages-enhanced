@@ -1,5 +1,10 @@
 # Changelog
 
+## android-v0.8.11
+
+- Notifications: a message no longer posts twice when FCM retries or a sync overlaps. The app shows the notification immediately, then fills in avatars. Tapping a notification opens that chat and marks it read. Opening a chat in the app also marks it read and clears its notification.
+- versionCode 53.
+
 ## android-v0.8.10
 
 - Archive, spam, and trash changes made on the phone now sync when the app opens or the conversation list is pulled to refresh. The server re-reads those Google folders; the app then reloads the inbox. No background connection.

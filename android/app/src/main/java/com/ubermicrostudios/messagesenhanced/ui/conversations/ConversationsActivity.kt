@@ -27,6 +27,8 @@ import com.ubermicrostudios.messagesenhanced.R
 import com.ubermicrostudios.messagesenhanced.data.cache.InboxCache
 import com.ubermicrostudios.messagesenhanced.data.model.ConversationDto
 import com.ubermicrostudios.messagesenhanced.data.prefs.AppPreferences
+import com.ubermicrostudios.messagesenhanced.push.ConversationNotifications
+import com.ubermicrostudios.messagesenhanced.push.NotificationOpen
 import com.ubermicrostudios.messagesenhanced.databinding.ActivityConversationsBinding
 import com.ubermicrostudios.messagesenhanced.ui.Insets
 import com.ubermicrostudios.messagesenhanced.ui.SessionActivity
@@ -63,6 +65,7 @@ class ConversationsActivity : SessionActivity() {
     }
     @Inject lateinit var whatsNew: WhatsNewPrompts
     @Inject lateinit var shareShortcuts: com.ubermicrostudios.messagesenhanced.share.ShareShortcuts
+    @Inject lateinit var conversationNotifications: ConversationNotifications
 
     private lateinit var binding: ActivityConversationsBinding
     private lateinit var updatePrompts: UpdatePrompts
@@ -488,9 +491,14 @@ class ConversationsActivity : SessionActivity() {
             ?: conversation
 
     private fun handleOpenIntent(intent: Intent?) {
-        if (intent?.action != ACTION_OPEN_THREAD) return
-        val conv = intent.getStringExtra(EXTRA_CONV).orEmpty()
+        val extras = mapOf(
+            EXTRA_CONV to intent?.getStringExtra(EXTRA_CONV),
+            NotificationOpen.EXTRA_CONVERSATION_ID to intent?.getStringExtra(NotificationOpen.EXTRA_CONVERSATION_ID),
+        )
+        val conv = NotificationOpen.conversationId(intent?.action, extras)
         if (conv.isBlank()) return
+        conversationNotifications.dismiss(conv)
+        viewModel.markConversationRead(conv)
         val match = viewModel.state.value.conversations.firstOrNull { it.conversationId == conv }
         if (match != null) {
             openThread(match)
@@ -617,7 +625,11 @@ class ConversationsActivity : SessionActivity() {
     private fun openThread(conv: ConversationDto, jumpId: String? = null, jumpTs: Long = 0L, immediate: Boolean = false) {
         viewModel.select(conv.conversationId)
         adapter.selectedId = conv.conversationId
-        if (conv.conversationId.isNotBlank()) prefs.setLastSelectedConversationId(conv.conversationId)
+        if (conv.conversationId.isNotBlank()) {
+            prefs.setLastSelectedConversationId(conv.conversationId)
+            conversationNotifications.dismiss(conv.conversationId)
+            viewModel.markConversationRead(conv.conversationId)
+        }
         if (twoPane) {
             val transaction = supportFragmentManager.beginTransaction()
                 .replace(R.id.thread_container, ThreadFragment.newInstance(conv, jumpId, jumpTs))

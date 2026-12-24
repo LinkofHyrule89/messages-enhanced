@@ -26,7 +26,29 @@ class ConversationNotificationStore @Inject constructor(
     @Volatile
     private var memory: List<NotifThread>? = null
 
+    @Volatile
+    private var seenMemory: LinkedHashSet<String>? = null
+
     fun snapshot(): List<NotifThread> = synchronized(lock) { load() }
+
+    /** True when this message id was already posted (survives dismiss). */
+    fun wasShown(messageId: String): Boolean = synchronized(lock) {
+        val id = messageId.trim()
+        id.isNotEmpty() && loadSeen().contains(id)
+    }
+
+    fun markShown(messageId: String) = synchronized(lock) {
+        val id = messageId.trim()
+        if (id.isEmpty()) return
+        val seen = loadSeen()
+        if (!seen.add(id)) return
+        while (seen.size > SEEN_MAX) {
+            val first = seen.first()
+            seen.remove(first)
+        }
+        seenMemory = seen
+        prefs.edit().putString(SEEN_KEY, seen.joinToString("\n")).apply()
+    }
 
     fun update(block: (List<NotifThread>) -> List<NotifThread>): List<NotifThread> = synchronized(lock) {
         val next = block(load())
@@ -43,8 +65,20 @@ class ConversationNotificationStore @Inject constructor(
     fun clear(): List<NotifThread> = synchronized(lock) {
         val previous = load()
         memory = emptyList()
-        prefs.edit().remove(KEY).commit()
+        seenMemory = LinkedHashSet()
+        prefs.edit().remove(KEY).remove(SEEN_KEY).commit()
         previous
+    }
+
+    private fun loadSeen(): LinkedHashSet<String> {
+        seenMemory?.let { return it }
+        val parsed = LinkedHashSet<String>()
+        prefs.getString(SEEN_KEY, null).orEmpty().lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .forEach { parsed.add(it) }
+        seenMemory = parsed
+        return parsed
     }
 
     private fun load(): List<NotifThread> {
@@ -62,5 +96,7 @@ class ConversationNotificationStore @Inject constructor(
     private companion object {
         const val PREFS = "me_native_message_notifications"
         const val KEY = "history"
+        const val SEEN_KEY = "seen"
+        const val SEEN_MAX = 400
     }
 }

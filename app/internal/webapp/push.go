@@ -32,6 +32,7 @@ import (
 const (
 	pushVAPIDFile = "push-vapid.json"
 	pushSubsFile  = "push-subscriptions.json"
+	pushSeenFile  = "push-seen.json"
 	// pushMaxAge: messages older than this when we see them (backfill, a
 	// reconnect replaying history) never notify.
 	pushMaxAge      = 2 * time.Minute
@@ -192,7 +193,53 @@ func (h *PushHub) Open(dataDir string, source PushSource, logger zerolog.Logger)
 			}
 		}
 	}
+	h.loadSeenLocked()
 	return nil
+}
+
+func (h *PushHub) loadSeenLocked() {
+	if h.dir == "" {
+		return
+	}
+	b, err := os.ReadFile(filepath.Join(h.dir, pushSeenFile))
+	if err != nil {
+		return
+	}
+	var ids []string
+	if json.Unmarshal(b, &ids) != nil {
+		return
+	}
+	h.seen = map[string]struct{}{}
+	h.seenList = h.seenList[:0]
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		if _, ok := h.seen[id]; ok {
+			continue
+		}
+		h.seen[id] = struct{}{}
+		h.seenList = append(h.seenList, id)
+	}
+	if len(h.seenList) > pushSeenMax {
+		drop := h.seenList[:len(h.seenList)-pushSeenMax]
+		for _, d := range drop {
+			delete(h.seen, d)
+		}
+		h.seenList = append([]string(nil), h.seenList[len(drop):]...)
+	}
+}
+
+func (h *PushHub) persistSeenLocked() {
+	if h.dir == "" {
+		return
+	}
+	b, err := json.Marshal(h.seenList)
+	if err != nil {
+		return
+	}
+	_ = writeFileAtomic(filepath.Join(h.dir, pushSeenFile), b)
 }
 
 func validVAPIDPublic(k string) bool {
@@ -422,6 +469,9 @@ type notification struct {
 	// MentionsMe: the message @mentions the owner (sent even when text is
 	// hidden, so the app can say "<Sender> mentioned you").
 	MentionsMe bool `json:"mentions_me,omitempty"`
+	// MessageID lets the Android app drop a redelivered FCM of the same
+	// message (retry, burst overlap) without posting a second notification.
+	MessageID string `json:"message_id,omitempty"`
 }
 
 func (h *PushHub) markSeenLocked(id string) bool {
@@ -470,6 +520,7 @@ func (h *PushHub) check(convID string) {
 	} else {
 		h.notified[conv.ID] = h.now()
 	}
+	h.persistSeenLocked()
 	h.mu.Unlock()
 	if clear {
 		h.sendClear(conv.ID)
@@ -543,6 +594,7 @@ func buildNotification(conv PushConversation, m PushMessage, count int, hide boo
 		TS:         now.UnixMilli(),
 		Group:      conv.IsGroup,
 		MentionsMe: m.MentionsMe,
+		MessageID:  strings.TrimSpace(m.ID),
 	}
 	if !hide {
 		n.Person = strings.TrimSpace(m.SenderName)
